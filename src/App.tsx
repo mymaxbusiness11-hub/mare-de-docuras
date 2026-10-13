@@ -6,6 +6,7 @@ import boloAniversario from "./imports/IMG_7342.jpeg";
 import boloAzul from "./imports/IMG_7343.jpeg";
 import { supabase } from "./lib/supabase";
 
+
 const WHATSAPP_NUMBER = "5521966836434";
 
 type Option = { name: string; price?: number; soldOut?: boolean };
@@ -1130,9 +1131,9 @@ Gostaria de confirmar o pagamento e o pedido. Obrigado! ${emoji(0x1F49A)}`;
 
 
 
-      const TEST_WHATSAPP_NUMBER = "5521972347730";
+     const WHATSAPP_NUMBER = "5521966836434";
 
-whatsappWindow.location.href = `https://wa.me/${TEST_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
   message
 )}`;
 

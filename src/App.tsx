@@ -924,7 +924,9 @@ function Cart({
   const [pixPayment, setPixPayment] =
     useState<PixPaymentData | null>(null);
 
-  const [pixView, setPixView] = useState<"qr" | "key">("qr");
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptUploading, setReceiptUploading] = useState(false);
+  const [pixCopied, setPixCopied] = useState(false);
 
   const [fields, setFields] = useState({
     name: "",
@@ -1005,44 +1007,186 @@ function Cart({
       [name]: value,
     }));
 
-  const openWhatsAppAfterPix = () => {
+  const openWhatsAppAfterPix = async () => {
     if (!pixPayment) return;
 
-    const message = `Olá! Fiz o pagamento via Pix do meu pedido na Maré de Doçuras. 💚
-
-PEDIDO #${pixPayment.orderId}
-VALOR: ${money(pixPayment.total)}
-
-Nome: ${fields.name}
-Forma de recebimento: ${
-      method === "delivery" ? "Entrega" : "Retirada"
+    if (!receiptFile) {
+      alert("Anexe o comprovante do Pix antes de confirmar o pedido.");
+      return;
     }
 
-Gostaria de confirmar o pagamento e o pedido.`;
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "application/pdf",
+    ];
 
-    window.open(
-      `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
-        message
-      )}`,
-      "_blank",
-      "noopener,noreferrer"
-    );
+    if (!allowedTypes.includes(receiptFile.type)) {
+      alert("Envie o comprovante em JPG, PNG, WEBP ou PDF.");
+      return;
+    }
 
-    clearPendingOrder();
+    if (receiptFile.size > 10 * 1024 * 1024) {
+      alert("O comprovante deve ter no máximo 10 MB.");
+      return;
+    }
+
+    const whatsappWindow = window.open("about:blank", "_blank");
+
+    if (!whatsappWindow) {
+      alert("Permita a abertura de nova janela para continuar pelo WhatsApp.");
+      return;
+    }
+
+    setReceiptUploading(true);
+
+    try {
+      const originalExtension = receiptFile.name.split(".").pop() || "jpg";
+      const safeExtension = originalExtension.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+      const filePath = `receipts/${pixPayment.orderId}/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}.${safeExtension}`;
+
+const { data: authData } = await supabase.auth.getSession();
+
+console.log("Sessão no upload:", {
+  temSessao: !!authData.session,
+  role: authData.session?.user?.role ?? "anon",
+});
+
+      const { error: uploadError } = await supabase.storage
+        .from("order-receipts")
+        .upload(filePath, receiptFile, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: receiptFile.type,
+        });
+
+      if (uploadError) {
+        console.error("ERRO AO ENVIAR COMPROVANTE:", uploadError);
+        whatsappWindow.close();
+        alert(
+          "Não foi possível enviar o comprovante. Tente novamente. Se o problema continuar, avise a loja."
+        );
+        return;
+      }
+
+const { data: listData, error: listError } = await supabase.storage
+  .from("order-receipts")
+  .list(filePath.substring(0, filePath.lastIndexOf("/")));
+
+console.log("Teste de leitura:", {
+  caminhoTestado: filePath,
+  arquivosEncontrados: listData?.map((f) => f.name),
+  erro: listError?.message,
+});
+
+
+
+      const { data: signedUrlData, error: signedUrlError } =
+        await supabase.functions.invoke("gerar-link-comprovante", {
+          body: { filePath },
+        });
+
+      console.log("Teste link assinado:", {
+        filePath,
+        signedUrl: signedUrlData?.signedUrl ? "Gerado" : "Não gerado",
+        erro: signedUrlError?.message ?? signedUrlData?.error,
+      });
+
+      if (signedUrlError || !signedUrlData?.signedUrl) {
+        console.error("ERRO AO GERAR LINK DO COMPROVANTE:", {
+          erro: signedUrlError?.message,
+          resposta: signedUrlData,
+        });
+        whatsappWindow.close();
+        alert(
+          "O comprovante foi enviado, mas não foi possível gerar o link de visualização. Tente confirmar novamente ou avise a loja."
+        );
+        return;
+      }
+
+     
+
+
+const emoji = (code: number) => String.fromCodePoint(code);
+
+const message = `Olá! ${emoji(0x1F49A)} Fiz o pagamento via Pix do meu pedido na Maré de Doçuras.
+
+${emoji(0x1F4CB)} PEDIDO #${pixPayment.orderId}
+${emoji(0x1F4B0)} VALOR: ${money(pixPayment.total)}
+
+${emoji(0x1F464)} Nome: ${fields.name}
+${emoji(0x1F4E6)} Forma de recebimento: ${
+  method === "delivery" ? "Entrega" : "Retirada"
+}
+
+${emoji(0x1F9FE)} Comprovante do Pix (link válido por 24 horas):
+${signedUrlData.signedUrl}
+
+Gostaria de confirmar o pagamento e o pedido. Obrigado! ${emoji(0x1F49A)}`;
+
+
+
+
+      const TEST_WHATSAPP_NUMBER = "5521972347730";
+
+whatsappWindow.location.href = `https://wa.me/${TEST_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+  message
+)}`;
+
+      clearPendingOrder();
+    } catch (error) {
+      whatsappWindow.close();
+      console.error("ERRO INESPERADO AO ENVIAR COMPROVANTE:", error);
+      alert("Ocorreu um erro ao enviar o comprovante. Tente novamente.");
+    } finally {
+      setReceiptUploading(false);
+    }
   };
 
   const copyPix = async () => {
     if (!pixPayment) return;
 
+    let copied = false;
+
     try {
-      await navigator.clipboard.writeText(pixPayment.payload);
-      alert("Pix copia e cola copiado!");
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pixPayment.payload);
+        copied = true;
+      }
     } catch {
-      window.prompt(
-        "Copie o Pix copia e cola:",
-        pixPayment.payload
-      );
+      // Usa a alternativa abaixo em navegadores que bloqueiam a Clipboard API.
     }
+
+    if (!copied) {
+      const temporaryInput = document.createElement("textarea");
+      temporaryInput.value = pixPayment.payload;
+      temporaryInput.setAttribute("readonly", "");
+      temporaryInput.style.position = "fixed";
+      temporaryInput.style.opacity = "0";
+      temporaryInput.style.pointerEvents = "none";
+      document.body.appendChild(temporaryInput);
+      temporaryInput.select();
+      temporaryInput.setSelectionRange(0, temporaryInput.value.length);
+      copied = document.execCommand("copy");
+      temporaryInput.remove();
+    }
+
+    if (copied) {
+      setPixCopied(true);
+      window.setTimeout(() => setPixCopied(false), 2200);
+    } else {
+      alert("Não foi possível copiar automaticamente neste navegador. Toque e segure o código Pix para copiá-lo.");
+    }
+  };
+
+  const cancelPendingPix = () => {
+    clearPendingOrder();
+    setPixPayment(null);
+    setReceiptFile(null);
+    setPixCopied(false);
   };
 
   const finishOrder = async () => {
@@ -1262,13 +1406,13 @@ Aguardo a confirmação da disponibilidade${
 
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
-        <div className="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-[30px] bg-[#FFF9F2] shadow-2xl">
-          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-5 py-5 sm:px-7">
+        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[#FFF9F2] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
+          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#079FA6]">
                 Pagamento via Pix
               </p>
-              <h2 className="font-display text-3xl font-semibold text-[#3F3530]">
+              <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
                 Pedido #{pixPayment.orderId}
               </h2>
             </div>
@@ -1282,116 +1426,116 @@ Aguardo a confirmação da disponibilidade${
             </button>
           </div>
 
-          <div className="space-y-5 p-5 sm:p-7">
-            <div className="rounded-[24px] border border-[#BFE3E1] bg-[#EDFAF9] p-5 text-center">
-              <span className="text-xs font-extrabold uppercase tracking-[.12em] text-[#078E95]">
+          <div className="space-y-2 p-2 sm:space-y-4 sm:p-5">
+            <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
+              <span className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#078E95]">
                 Valor exato do pedido
               </span>
 
-              <strong className="mt-1 block text-3xl text-[#079FA6]">
+              <strong className="mt-0.5 block text-xl text-[#079FA6] sm:text-2xl">
                 {money(pixPayment.total)}
               </strong>
             </div>
 
-            <div className="rounded-[24px] border border-[#E6DAD0] bg-white p-4">
-              <h3 className="text-sm font-extrabold text-[#443A35]">
-                Como você quer pagar?
-              </h3>
-
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPixView("qr")}
-                  className={`rounded-2xl border px-3 py-3 text-sm font-extrabold transition ${
-                    pixView === "qr"
-                      ? "border-[#079FA6] bg-[#EDFAF9] text-[#078E95]"
-                      : "border-[#E6DAD0] bg-white text-[#6E5D55]"
-                  }`}
-                >
-                  📱 QR Code
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPixView("key")}
-                  className={`rounded-2xl border px-3 py-3 text-sm font-extrabold transition ${
-                    pixView === "key"
-                      ? "border-[#079FA6] bg-[#EDFAF9] text-[#078E95]"
-                      : "border-[#E6DAD0] bg-white text-[#6E5D55]"
-                  }`}
-                >
-                  🔑 Chave / Copia e cola
-                </button>
+            <div className="rounded-lg border-2 border-[#E53935] bg-[#FFF0E8] p-1.5 text-sm text-[#7F1D1D] shadow-sm">
+              <div className="flex items-center gap-2">
+                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#E53935] text-white">📎</span>
+                <div className="min-w-0 flex-1">
+                  <strong className="block text-sm font-extrabold text-[#C62828]">
+                    Envie o comprovante
+                  </strong>
+                  <p className="text-xs leading-snug">
+                    Após pagar, selecione o print ou PDF para enviar o pedido pelo WhatsApp.
+                  </p>
+                </div>
               </div>
 
-              {pixView === "qr" ? (
-                <div className="mt-5 text-center">
-                  <p className="text-xs text-[#817168]">
-                    Escaneie pelo aplicativo do seu banco. O QR Code já
-                    contém o valor de {money(pixPayment.total)}.
-                  </p>
+              <label className="mt-1.5 flex min-h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#E53935] bg-white px-3 py-1.5 text-center text-[13px] font-extrabold text-[#C62828] transition hover:bg-[#FFE4D6]">
+                <Icon name="plus" />
+                {receiptFile ? "Trocar comprovante" : "Selecionar comprovante"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] || null;
+                    setReceiptFile(file);
+                  }}
+                />
+              </label>
 
-                  <div className="mx-auto mt-4 flex w-fit rounded-2xl border border-[#E6DAD0] bg-white p-3 shadow-sm">
-                    <img
-                      src={qrUrl}
-                      alt="QR Code Pix"
-                      width={280}
-                      height={280}
-                      className="h-[280px] w-[280px]"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="mt-5">
-                  <div className="rounded-2xl bg-[#FFF8E7] p-4 text-xs leading-relaxed text-[#7A641E]">
-                    <strong>Chave Pix:</strong> +55 21 966836434
-                    <br />
-                    O valor exato é {money(pixPayment.total)}.
-                    <br />
-                    Se o seu banco aceitar apenas a chave, confira o
-                    valor antes de confirmar.
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={copyPix}
-                    className="mt-4 w-full rounded-full bg-[#079FA6] px-5 py-3.5 text-sm font-extrabold text-white transition hover:bg-[#078c92]"
-                  >
-                    📋 Copiar Pix copia e cola
-                  </button>
-
-                  <p className="mt-3 break-all rounded-2xl bg-[#F7F2ED] p-3 text-[10px] leading-relaxed text-[#6E5D55]">
-                    {pixPayment.payload}
-                  </p>
-                </div>
+              {receiptFile && (
+                <p className="mt-1.5 break-words rounded-lg bg-white p-1.5 text-xs font-semibold text-[#6E5D55]">
+                  Selecionado: {receiptFile.name}
+                </p>
               )}
+              <p className="mt-1.5 text-[10px] text-[#6E625C]">JPG, PNG, WEBP ou PDF · Máximo 10 MB</p>
             </div>
 
-            <div className="rounded-[24px] border-2 border-[#E85E69] bg-[#FFF0F0] p-5 text-sm leading-relaxed text-[#704C4F] shadow-sm">
-              <strong className="block text-base font-black text-[#C94C58]">
-                ⚠️ ATENÇÃO: envie seu comprovante
-              </strong>
-              <p className="mt-2">
-                <strong>Seu pedido só será liberado após o envio do comprovante e a confirmação do pagamento.</strong> A equipe da Maré de Doçuras fará a conferência pelo WhatsApp.
-              </p>
+            <div className="rounded-lg border border-[#E6DAD0] bg-white p-2 sm:rounded-2xl sm:p-3">
+              <h3 className="text-[13px] font-extrabold text-[#443A35] sm:text-sm">
+                Pague com Pix
+              </h3>
+
+              <div className="mt-2 text-center">
+                <p className="text-[10px] leading-snug text-[#817168] sm:text-xs">
+                  Escaneie o QR Code pelo aplicativo do seu banco ou copie o Pix abaixo.
+                  O valor é {money(pixPayment.total)}.
+                </p>
+
+                <div className="mx-auto mt-2 flex w-fit max-w-full rounded-lg border border-[#E6DAD0] bg-white p-1 shadow-sm sm:mt-3 sm:rounded-2xl sm:p-2">
+                  <img
+                    src={qrUrl}
+                    alt="QR Code Pix"
+                    width={190}
+                    height={190}
+                    className="block aspect-square h-auto w-[min(43vw,170px)] max-w-full object-contain"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={copyPix}
+                  className="mx-auto mt-2 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[#078c92] sm:mt-3 sm:py-3 sm:text-sm"
+                >
+                  {pixCopied ? "✅ Pix copia e cola copiado!" : "📋 Copiar Pix copia e cola"}
+                </button>
+                {pixCopied && (
+                  <p role="status" className="mt-1.5 text-center text-[11px] font-bold text-[#078E95]">
+                    Pix copiado para a área de transferência.
+                  </p>
+                )}
+              </div>
             </div>
+
+
 
             <button
               type="button"
               onClick={openWhatsAppAfterPix}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(37,211,102,.2)] transition hover:bg-[#20BD5A]"
+              disabled={receiptUploading}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#20BD5A] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Icon name="whatsapp" />
-              📲 Enviar comprovante pelo WhatsApp
+              {receiptUploading ? "Enviando comprovante..." : "Confirmar e enviar pelo WhatsApp"}
             </button>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full rounded-full border border-[#E5D8CB] bg-white py-3.5 text-sm font-bold text-[#6E5D55]"
-            >
-              Fechar
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={cancelPendingPix}
+                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+              >
+                Cancelar Pix e voltar
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
         </div>
       </div>

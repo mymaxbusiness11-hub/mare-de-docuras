@@ -824,19 +824,30 @@ const MARE_PENDING_ORDER_TTL = 2 * 60 * 60 * 1000;
 type PendingOrder = {
   orderId: number;
   createdAt: number;
+  // Pix dinâmico (Fase 2): presentes só quando o interruptor está ligado.
+  dynamic?: boolean;
+  expiresAt?: string | null;
+  total?: number;
+  payerEmail?: string;
+  payload?: string;
+  qrCodeBase64?: string | null;
 };
 
-function savePendingOrder(orderId: number) {
+function savePendingOrder(
+  orderId: number,
+  extra?: Partial<Omit<PendingOrder, "orderId" | "createdAt">>
+) {
   localStorage.setItem(
     MARE_PENDING_ORDER_KEY,
     JSON.stringify({
       orderId,
       createdAt: Date.now(),
+      ...extra,
     } satisfies PendingOrder)
   );
 }
 
-function getPendingOrderId(): number | null {
+function getPendingOrder(): PendingOrder | null {
   try {
     const raw = localStorage.getItem(MARE_PENDING_ORDER_KEY);
     if (!raw) return null;
@@ -852,11 +863,162 @@ function getPendingOrderId(): number | null {
       return null;
     }
 
-    return Number(saved.orderId);
+    return saved;
   } catch {
     localStorage.removeItem(MARE_PENDING_ORDER_KEY);
     return null;
   }
+}
+
+function getPendingOrderId(): number | null {
+  const saved = getPendingOrder();
+  return saved ? Number(saved.orderId) : null;
+}
+
+function isValidEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
+}
+
+function formatCountdown(ms: number) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+// Lê is_open + pix_dinamico_ativo; se a coluna do interruptor ainda não
+// existir no banco, cai para a leitura antiga só de is_open.
+async function fetchStoreSettings(): Promise<{
+  isOpen: boolean;
+  pixDinamicoAtivo: boolean;
+} | null> {
+  const withFlag = await supabase
+    .from("store_settings")
+    .select("is_open,pix_dinamico_ativo")
+    .eq("id", 1)
+    .single();
+
+  if (!withFlag.error && withFlag.data) {
+    return {
+      isOpen: Boolean(withFlag.data.is_open),
+      pixDinamicoAtivo: Boolean(
+        (withFlag.data as { pix_dinamico_ativo?: boolean })
+          .pix_dinamico_ativo
+      ),
+    };
+  }
+
+  const legacy = await supabase
+    .from("store_settings")
+    .select("is_open")
+    .eq("id", 1)
+    .single();
+
+  if (legacy.error || !legacy.data) return null;
+
+  return {
+    isOpen: Boolean(legacy.data.is_open),
+    pixDinamicoAtivo: false,
+  };
+}
+
+type DynamicPixResponse = {
+  payload: string;
+  qrCodeBase64: string | null;
+  expiresAt: string;
+};
+
+// Aceita o contrato combinado e os formatos alternativos da Orders API.
+function parseDynamicPixResponse(
+  data: Record<string, unknown> | null
+): DynamicPixResponse | null {
+  if (!data || data.success === false) return null;
+
+  const payload = String(
+    data.qr_code ??
+      data.qrCode ??
+      data.payload ??
+      data.pix_copy_paste ??
+      data.copy_paste ??
+      ""
+  );
+
+  if (!payload) return null;
+
+  const qrRaw = String(
+    data.qr_code_base64 ?? data.qrCodeBase64 ?? data.qr_base64 ?? ""
+  );
+
+  const expiresRaw = String(
+    data.expires_at ??
+      data.expiration_date ??
+      data.date_of_expiration ??
+      data.payment_expires_at ??
+      ""
+  );
+
+  const expiresAt =
+    expiresRaw && !Number.isNaN(Date.parse(expiresRaw))
+      ? new Date(expiresRaw).toISOString()
+      : new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+  return {
+    payload,
+    qrCodeBase64: qrRaw
+      ? qrRaw.startsWith("data:")
+        ? qrRaw
+        : `data:image/png;base64,${qrRaw}`
+      : null,
+    expiresAt,
+  };
+}
+
+async function requestDynamicPix(
+  orderId: number,
+  amount: number,
+  payerEmail: string
+): Promise<DynamicPixResponse> {
+  const { data, error } = await supabase.functions.invoke(
+    "mercadopago-pix-test",
+    {
+      body: {
+        order_id: orderId,
+        amount,
+        payer_email: payerEmail.trim(),
+      },
+    }
+  );
+
+  if (error) throw error;
+
+  const parsed = parseDynamicPixResponse(
+    data as Record<string, unknown> | null
+  );
+
+  if (!parsed) {
+    throw new Error("Resposta do Pix dinâmico sem QR code.");
+  }
+
+  return parsed;
+}
+
+async function fetchPaymentStatus(orderId: number): Promise<{
+  paymentStatus: string;
+  paidAt: string | null;
+} | null> {
+  const { data, error } = await supabase.functions.invoke(
+    "payment-status",
+    { body: { order_id: orderId } }
+  );
+
+  if (error || !data) return null;
+
+  return {
+    paymentStatus: String(
+      data.payment_status ?? data.paymentStatus ?? ""
+    ),
+    paidAt: (data.paid_at ?? data.paidAt ?? null) as string | null,
+  };
 }
 
 function clearPendingOrder() {
@@ -900,6 +1062,13 @@ type PixPaymentData = {
   orderId: number;
   total: number;
   payload: string;
+  // Ausente = manual (fluxo atual). "dynamic" = Pix dinâmico (Fase 2).
+  mode?: "manual" | "dynamic";
+  qrCodeBase64?: string | null;
+  expiresAt?: string | null;
+  payerEmail?: string;
+  status?: "loading" | "waiting" | "confirmed" | "expired" | "error";
+  errorMessage?: string;
 };
 
 function Cart({
@@ -908,12 +1077,16 @@ function Cart({
   onQuantity,
   onRemove,
   storeOpen,
+  pixDinamicoAtivo,
+  storeSettingsLoaded,
 }: {
   items: CartItem[];
   onClose: () => void;
   onQuantity: (key: string, quantity: number) => void;
   onRemove: (key: string) => void;
   storeOpen: boolean;
+  pixDinamicoAtivo: boolean;
+  storeSettingsLoaded: boolean;
 }) {
   const [method, setMethod] = useState<"delivery" | "pickup">(
     "delivery"
@@ -931,6 +1104,7 @@ function Cart({
 
   const [fields, setFields] = useState({
     name: "",
+    email: "",
     address: "",
     number: "",
     complement: "",
@@ -939,11 +1113,60 @@ function Cart({
   });
 
   useEffect(() => {
+    if (!storeSettingsLoaded) return;
+
     let cancelled = false;
 
     const restorePendingPixOrder = async () => {
-      const savedOrderId = getPendingOrderId();
-      if (!savedOrderId) return;
+      const saved = getPendingOrder();
+      if (!saved) return;
+
+      const savedOrderId = Number(saved.orderId);
+
+      // Pix dinâmico pendente com interruptor ligado: consulta o status
+      // antes de reabrir o modal (a leitura anon de pedidos é fechada).
+      if (saved.dynamic && pixDinamicoAtivo) {
+        const savedTotal = Number(saved.total || 0);
+        const status = await fetchPaymentStatus(savedOrderId);
+
+        if (cancelled) return;
+
+        if (status?.paymentStatus === "paid") {
+          clearPendingOrder();
+          setPixPayment({
+            orderId: savedOrderId,
+            total: savedTotal,
+            payload: saved.payload || "",
+            mode: "dynamic",
+            status: "confirmed",
+            payerEmail: saved.payerEmail,
+          });
+          return;
+        }
+
+        const expired =
+          status?.paymentStatus === "expired" ||
+          (saved.expiresAt
+            ? Date.parse(saved.expiresAt) <= Date.now()
+            : false);
+
+        setFields((current) => ({
+          ...current,
+          email: saved.payerEmail || current.email,
+        }));
+
+        setPixPayment({
+          orderId: savedOrderId,
+          total: savedTotal,
+          payload: saved.payload || "",
+          mode: "dynamic",
+          qrCodeBase64: saved.qrCodeBase64 ?? null,
+          expiresAt: saved.expiresAt ?? null,
+          payerEmail: saved.payerEmail,
+          status: expired ? "expired" : "waiting",
+        });
+        return;
+      }
 
       const { data: savedOrder, error } = await supabase
         .from("orders")
@@ -985,7 +1208,92 @@ function Cart({
     return () => {
       cancelled = true;
     };
-  }, []);
+    // Roda uma vez, quando as configurações da loja terminam de carregar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeSettingsLoaded]);
+
+  // Contagem regressiva do Pix dinâmico.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (
+      pixPayment?.mode !== "dynamic" ||
+      pixPayment.status !== "waiting"
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [pixPayment?.mode, pixPayment?.status]);
+
+  useEffect(() => {
+    if (
+      pixPayment?.mode === "dynamic" &&
+      pixPayment.status === "waiting" &&
+      pixPayment.expiresAt &&
+      Date.parse(pixPayment.expiresAt) <= nowMs
+    ) {
+      setPixPayment((current) =>
+        current ? { ...current, status: "expired" } : current
+      );
+    }
+  }, [nowMs, pixPayment?.mode, pixPayment?.status, pixPayment?.expiresAt]);
+
+  // Polling da confirmação automática a cada 4s enquanto aguarda.
+  useEffect(() => {
+    if (
+      pixPayment?.mode !== "dynamic" ||
+      pixPayment.status !== "waiting"
+    ) {
+      return;
+    }
+
+    const orderId = pixPayment.orderId;
+    let cancelled = false;
+
+    const check = async () => {
+      const status = await fetchPaymentStatus(orderId);
+      if (cancelled || !status) return;
+
+      if (status.paymentStatus === "paid") {
+        clearPendingOrder();
+        setPixPayment((current) =>
+          current && current.orderId === orderId
+            ? { ...current, status: "confirmed" }
+            : current
+        );
+      } else if (
+        ["expired", "failed", "cancelled", "refunded"].includes(
+          status.paymentStatus
+        )
+      ) {
+        setPixPayment((current) =>
+          current && current.orderId === orderId
+            ? {
+                ...current,
+                status:
+                  status.paymentStatus === "expired"
+                    ? "expired"
+                    : "error",
+                errorMessage:
+                  status.paymentStatus === "expired"
+                    ? undefined
+                    : "O pagamento não foi concluído. Gere um novo Pix ou fale com a loja.",
+              }
+            : current
+        );
+      }
+    };
+
+    void check();
+    const timer = window.setInterval(() => void check(), 4000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [pixPayment?.mode, pixPayment?.status, pixPayment?.orderId]);
 
   const subtotal = items.reduce(
     (sum, item) =>
@@ -1190,11 +1498,122 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
     setPixCopied(false);
   };
 
+  // Gera um novo Pix dinâmico no mesmo pedido (erro ou expiração).
+  const regenerateDynamicPix = async () => {
+    if (!pixPayment || pixPayment.mode !== "dynamic") return;
+
+    const payerEmail = (
+      pixPayment.payerEmail ||
+      fields.email ||
+      ""
+    ).trim();
+
+    if (!isValidEmail(payerEmail)) {
+      setPixPayment((current) =>
+        current
+          ? {
+              ...current,
+              status: "error",
+              errorMessage:
+                "Informe um e-mail válido no fechamento para gerar o Pix.",
+            }
+          : current
+      );
+      return;
+    }
+
+    const { orderId, total: orderTotal } = pixPayment;
+
+    setPixCopied(false);
+    setPixPayment((current) =>
+      current
+        ? { ...current, status: "loading", errorMessage: undefined }
+        : current
+    );
+
+    try {
+      const dynamicPix = await requestDynamicPix(
+        orderId,
+        orderTotal,
+        payerEmail
+      );
+
+      savePendingOrder(orderId, {
+        dynamic: true,
+        total: orderTotal,
+        payerEmail,
+        expiresAt: dynamicPix.expiresAt,
+        payload: dynamicPix.payload,
+        qrCodeBase64: dynamicPix.qrCodeBase64,
+      });
+
+      setPixPayment({
+        orderId,
+        total: orderTotal,
+        payload: dynamicPix.payload,
+        mode: "dynamic",
+        qrCodeBase64: dynamicPix.qrCodeBase64,
+        expiresAt: dynamicPix.expiresAt,
+        payerEmail,
+        status: "waiting",
+      });
+    } catch (dynamicError) {
+      console.error("ERRO AO REGERAR PIX DINÂMICO:", dynamicError);
+
+      setPixPayment((current) =>
+        current
+          ? {
+              ...current,
+              status: "error",
+              errorMessage:
+                "Não conseguimos gerar o Pix agora. Tente de novo ou fale com a loja pelo WhatsApp.",
+            }
+          : current
+      );
+    }
+  };
+
+  // Reserva: volta ao Pix manual com comprovante, no mesmo pedido.
+  const useManualPixReserve = () => {
+    if (!pixPayment) return;
+
+    savePendingOrder(pixPayment.orderId);
+    setPixCopied(false);
+    setPixPayment({
+      orderId: pixPayment.orderId,
+      total: pixPayment.total,
+      payload: createPixPayload(pixPayment.total, pixPayment.orderId),
+    });
+  };
+
+  const openWhatsAppAfterDynamicPix = () => {
+    if (!pixPayment) return;
+
+    const message = `Olá! Fiz o pagamento via Pix do meu pedido na Maré de Doçuras.\n\nPEDIDO #${pixPayment.orderId}\nVALOR: ${money(pixPayment.total)}\nNome: ${fields.name}\nForma de recebimento: ${
+      method === "delivery" ? "Entrega" : "Retirada"
+    }\n\nPagamento confirmado na tela. Aguardo a confirmação do pedido. Obrigado!`;
+
+    window.open(
+      `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
+  };
+
   const finishOrder = async () => {
     if (!items.length) return;
 
     if (!fields.name.trim()) {
       document.getElementById("customer-name")?.focus();
+      return;
+    }
+
+    if (
+      paymentMethod === "pix" &&
+      pixDinamicoAtivo &&
+      !isValidEmail(fields.email)
+    ) {
+      document.getElementById("customer-email")?.focus();
       return;
     }
 
@@ -1213,14 +1632,9 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
       return;
     }
 
-    const { data: currentStoreStatus, error: storeStatusError } =
-      await supabase
-        .from("store_settings")
-        .select("is_open")
-        .eq("id", 1)
-        .single();
+    const currentStoreStatus = await fetchStoreSettings();
 
-    if (storeStatusError || !currentStoreStatus?.is_open) {
+    if (!currentStoreStatus?.isOpen) {
       alert(
         "A loja está fechada no momento. Tente novamente mais tarde."
       );
@@ -1314,6 +1728,73 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
     }
 
     if (paymentMethod === "pix") {
+      if (pixDinamicoAtivo) {
+        const orderId = Number(order.id);
+        const payerEmail = fields.email.trim();
+
+        savePendingOrder(orderId, {
+          dynamic: true,
+          total,
+          payerEmail,
+          expiresAt: null,
+        });
+
+        setPixPayment({
+          orderId,
+          total,
+          payload: "",
+          mode: "dynamic",
+          status: "loading",
+          payerEmail,
+        });
+
+        try {
+          const dynamicPix = await requestDynamicPix(
+            orderId,
+            total,
+            payerEmail
+          );
+
+          savePendingOrder(orderId, {
+            dynamic: true,
+            total,
+            payerEmail,
+            expiresAt: dynamicPix.expiresAt,
+            payload: dynamicPix.payload,
+            qrCodeBase64: dynamicPix.qrCodeBase64,
+          });
+
+          setPixPayment({
+            orderId,
+            total,
+            payload: dynamicPix.payload,
+            mode: "dynamic",
+            qrCodeBase64: dynamicPix.qrCodeBase64,
+            expiresAt: dynamicPix.expiresAt,
+            payerEmail,
+            status: "waiting",
+          });
+        } catch (dynamicError) {
+          console.error(
+            "ERRO AO GERAR PIX DINÂMICO:",
+            dynamicError
+          );
+
+          setPixPayment({
+            orderId,
+            total,
+            payload: "",
+            mode: "dynamic",
+            payerEmail,
+            status: "error",
+            errorMessage:
+              "Não conseguimos gerar o Pix agora. Tente gerar de novo ou use a opção Não consegui pagar.",
+          });
+        }
+
+        return;
+      }
+
       savePendingOrder(Number(order.id));
 
       const payload = createPixPayload(total, Number(order.id));
@@ -1399,6 +1880,200 @@ Aguardo a confirmação da disponibilidade${
       "noopener,noreferrer"
     );
   };
+
+  if (pixPayment?.mode === "dynamic") {
+    const dynamicQrUrl =
+      pixPayment.qrCodeBase64 ||
+      (pixPayment.payload
+        ? `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=12&data=${encodeURIComponent(
+            pixPayment.payload
+          )}`
+        : null);
+
+    const remainingMs = pixPayment.expiresAt
+      ? Date.parse(pixPayment.expiresAt) - nowMs
+      : null;
+
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
+        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[#FFF9F2] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
+          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
+            <div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#079FA6]">
+                Pagamento via Pix
+              </p>
+              <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
+                Pedido #{pixPayment.orderId}
+              </h2>
+            </div>
+
+            <button
+              onClick={onClose}
+              className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white"
+              aria-label="Fechar"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+
+          <div className="space-y-2 p-2 sm:space-y-4 sm:p-5">
+            <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
+              <span className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#078E95]">
+                Valor exato do pedido
+              </span>
+
+              <strong className="mt-0.5 block text-xl text-[#079FA6] sm:text-2xl">
+                {money(pixPayment.total)}
+              </strong>
+            </div>
+
+            {pixPayment.status === "loading" && (
+              <div className="rounded-lg border border-[#E6DAD0] bg-white p-6 text-center sm:rounded-2xl">
+                <p className="text-sm font-extrabold text-[#443A35]">
+                  Gerando seu Pix…
+                </p>
+                <p className="mt-1 text-xs text-[#817168]">
+                  Só um instante, não feche esta tela.
+                </p>
+              </div>
+            )}
+
+            {pixPayment.status === "waiting" && (
+              <div className="rounded-lg border border-[#E6DAD0] bg-white p-2 sm:rounded-2xl sm:p-3">
+                <h3 className="text-[13px] font-extrabold text-[#443A35] sm:text-sm">
+                  Pague com Pix
+                </h3>
+
+                <div className="mt-2 text-center">
+                  <p className="text-[10px] leading-snug text-[#817168] sm:text-xs">
+                    Escaneie o QR Code pelo aplicativo do seu banco ou
+                    copie o Pix abaixo. Assim que o pagamento cair, esta
+                    tela confirma sozinha — sem comprovante.
+                  </p>
+
+                  {remainingMs !== null && (
+                    <p className="mt-2 text-xs font-extrabold text-[#E85E69]">
+                      Este Pix expira em {formatCountdown(remainingMs)}
+                    </p>
+                  )}
+
+                  {dynamicQrUrl && (
+                    <div className="mx-auto mt-2 flex w-fit max-w-full rounded-lg border border-[#E6DAD0] bg-white p-1 shadow-sm sm:mt-3 sm:rounded-2xl sm:p-2">
+                      <img
+                        src={dynamicQrUrl}
+                        alt="QR Code Pix"
+                        width={190}
+                        height={190}
+                        className="block aspect-square h-auto w-[min(43vw,170px)] max-w-full object-contain"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={copyPix}
+                    className="mx-auto mt-2 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[#078c92] sm:mt-3 sm:py-3 sm:text-sm"
+                  >
+                    {pixCopied
+                      ? "✅ Pix copia e cola copiado!"
+                      : "📋 Copiar Pix copia e cola"}
+                  </button>
+                  {pixCopied && (
+                    <p
+                      role="status"
+                      className="mt-1.5 text-center text-[11px] font-bold text-[#078E95]"
+                    >
+                      Pix copiado para a área de transferência.
+                    </p>
+                  )}
+
+                  <p
+                    role="status"
+                    className="mt-3 text-center text-xs font-bold text-[#078E95]"
+                  >
+                    Aguardando pagamento…
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {pixPayment.status === "confirmed" && (
+              <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] p-6 text-center sm:rounded-2xl">
+                <p className="text-3xl">✅</p>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-[#3F3530]">
+                  Pagamento confirmado!
+                </h3>
+                <p className="mt-1 text-sm text-[#6E5D55]">
+                  Recebemos seu Pix de {money(pixPayment.total)}. Seu
+                  pedido #{pixPayment.orderId} já está com a loja.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={openWhatsAppAfterDynamicPix}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#20BD5A]"
+                >
+                  <Icon name="whatsapp" />
+                  Avisar a loja no WhatsApp
+                </button>
+              </div>
+            )}
+
+            {(pixPayment.status === "expired" ||
+              pixPayment.status === "error") && (
+              <div className="rounded-lg border-2 border-[#E53935] bg-[#FFF0E8] p-4 text-center sm:rounded-2xl">
+                <h3 className="text-sm font-extrabold text-[#C62828]">
+                  {pixPayment.status === "expired"
+                    ? "Este Pix expirou"
+                    : "Algo deu errado"}
+                </h3>
+                <p className="mt-1 text-xs leading-snug text-[#7F1D1D]">
+                  {pixPayment.errorMessage ||
+                    "O tempo para pagar acabou, mas seu pedido continua guardado. Gere um novo Pix para concluir."}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => void regenerateDynamicPix()}
+                  className="mt-3 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[#078c92]"
+                >
+                  Gerar novo Pix
+                </button>
+              </div>
+            )}
+
+            {pixPayment.status !== "confirmed" &&
+              pixPayment.status !== "loading" && (
+                <button
+                  type="button"
+                  onClick={useManualPixReserve}
+                  className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+                >
+                  Não consegui pagar
+                </button>
+              )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={cancelPendingPix}
+                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+              >
+                Cancelar Pix e voltar
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (pixPayment) {
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=12&data=${encodeURIComponent(
@@ -1809,6 +2484,20 @@ Aguardo a confirmação da disponibilidade${
                       updateField("name", e.target.value)
                     }
                   />
+
+                  {paymentMethod === "pix" && pixDinamicoAtivo && (
+                    <input
+                      id="customer-email"
+                      type="email"
+                      autoComplete="email"
+                      className="input col-span-2"
+                      placeholder="Seu e-mail para o Pix *"
+                      value={fields.email}
+                      onChange={(e) =>
+                        updateField("email", e.target.value)
+                      }
+                    />
+                  )}
 
                   {method === "delivery" && (
                     <>
@@ -2650,6 +3339,8 @@ export default function App() {
 
   const [storeOpen, setStoreOpen] = useState(true);
 
+  const [pixDinamicoAtivo, setPixDinamicoAtivo] = useState(false);
+
   const [loadingStoreStatus, setLoadingStoreStatus] =
     useState(true);
 
@@ -2657,21 +3348,20 @@ export default function App() {
     let cancelled = false;
 
     const loadStoreStatus = async () => {
-      const { data, error } = await supabase
-        .from("store_settings")
-        .select("is_open")
-        .eq("id", 1)
-        .single();
+      const settings = await fetchStoreSettings();
 
-      if (error) {
+      if (!settings) {
         console.warn(
-          "Não foi possível carregar o status da loja. Mantendo loja aberta.",
-          error
+          "Não foi possível carregar o status da loja. Mantendo loja aberta."
         );
 
-        if (!cancelled) setStoreOpen(true);
+        if (!cancelled) {
+          setStoreOpen(true);
+          setPixDinamicoAtivo(false);
+        }
       } else if (!cancelled) {
-        setStoreOpen(Boolean(data?.is_open));
+        setStoreOpen(settings.isOpen);
+        setPixDinamicoAtivo(settings.pixDinamicoAtivo);
       }
 
       if (!cancelled) setLoadingStoreStatus(false);
@@ -3181,6 +3871,8 @@ export default function App() {
         <Cart
           items={cart}
           storeOpen={storeOpen}
+          pixDinamicoAtivo={pixDinamicoAtivo}
+          storeSettingsLoaded={!loadingStoreStatus}
           onClose={() => setCartOpen(false)}
           onQuantity={(key, quantity) =>
             setCart((current) =>

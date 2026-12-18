@@ -119,6 +119,8 @@ type Order = {
 
   payment_method: string | null;
 
+  payment_status?: string | null;
+
   address: string | null;
 
   order_items: OrderItem[];
@@ -142,6 +144,10 @@ function statusLabel(status: string) {
     case "new":
 
       return "Novo";
+
+    case "paid":
+
+      return "Pago";
 
     case "production":
 
@@ -177,6 +183,10 @@ function statusStyle(status: string) {
 
       return "bg-blue-50 text-blue-700";
 
+    case "paid":
+
+      return "bg-emerald-50 text-emerald-700";
+
     case "production":
 
       return "bg-orange-50 text-orange-700";
@@ -207,7 +217,7 @@ function orderBelongsToFilter(order: Order, filter: OrderFilter) {
 
   if (filter === "new") {
 
-    return order.status === "new";
+    return order.status === "new" || order.status === "paid";
 
   }
 
@@ -255,7 +265,7 @@ function formatDate(date: string) {
 
 function nextStatus(status: string) {
 
-  if (status === "new") return "production";
+  if (status === "new" || status === "paid") return "production";
 
   if (status === "production") return "ready";
 
@@ -269,7 +279,8 @@ function nextStatus(status: string) {
 
 function nextStatusLabel(status: string) {
 
-  if (status === "new") return "Iniciar preparo";
+  if (status === "new" || status === "paid")
+    return "Iniciar preparo";
 
   if (status === "production") return "Marcar como pronto";
 
@@ -1794,7 +1805,9 @@ async function deleteCakeRequest(request: CakeRequest) {
 
     return {
 
-      new: orders.filter((o) => o.status === "new").length,
+      new: orders.filter(
+        (o) => o.status === "new" || o.status === "paid"
+      ).length,
 
       production: orders.filter((o) => o.status === "production").length,
 
@@ -3003,6 +3016,13 @@ async function deleteCakeRequest(request: CakeRequest) {
                               {statusLabel(order.status)}
 
                             </span>
+
+                            {order.payment_status === "paid" &&
+                              order.status !== "paid" && (
+                                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                                  Pago
+                                </span>
+                              )}
 
                           </div>
 

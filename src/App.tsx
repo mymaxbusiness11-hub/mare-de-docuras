@@ -2053,14 +2053,22 @@ Aguardo a confirmação da disponibilidade${
                 </button>
               )}
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={cancelPendingPix}
+            <div
+              className={`grid gap-2 ${
+                pixPayment.status === "confirmed"
+                  ? "grid-cols-1"
+                  : "grid-cols-2"
+              }`}
+            >
+              {pixPayment.status !== "confirmed" && (
+                <button
+                  type="button"
+                  onClick={cancelPendingPix}
                 className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
               >
-                Cancelar Pix e voltar
-              </button>
+                  Cancelar Pix e voltar
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}

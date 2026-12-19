@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Admin from "./Admin";
 import logoUrl from "./imports/ChatGPT_Image_24_de_set._de_2026__16_49_11.png";
 import boloFlamengo from "./imports/IMG_7341.jpeg";
@@ -1002,6 +1002,137 @@ async function requestDynamicPix(
   return parsed;
 }
 
+// --- Cartão dentro da tela (Fase 4.4) ---
+// CardForm do MercadoPago.js tokeniza no navegador com a public key da
+// loja; o número do cartão nunca passa pelo nosso servidor.
+type CardFormData = {
+  token?: string;
+  paymentMethodId?: string;
+  issuerId?: string;
+  installments?: number | string;
+  identificationType?: string;
+  identificationNumber?: string;
+  cardholderEmail?: string;
+};
+
+type MercadoPagoCardForm = {
+  getCardFormData: () => CardFormData;
+  unmount?: () => void;
+};
+
+declare global {
+  interface Window {
+    MercadoPago?: new (
+      publicKey: string,
+      options?: { locale?: string }
+    ) => {
+      cardForm: (config: Record<string, unknown>) => MercadoPagoCardForm;
+    };
+  }
+}
+
+let mercadoPagoSdkPromise: Promise<void> | null = null;
+
+function loadMercadoPagoSdk(): Promise<void> {
+  if (window.MercadoPago) return Promise.resolve();
+  if (!mercadoPagoSdkPromise) {
+    mercadoPagoSdkPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://sdk.mercadopago.com/js/v2";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () =>
+        reject(new Error("Não foi possível carregar o pagamento seguro."));
+      document.head.appendChild(script);
+    });
+  }
+  return mercadoPagoSdkPromise;
+}
+
+async function fetchCardPublicKey(): Promise<string> {
+  const { data, error } = await supabase.functions.invoke(
+    "mercadopago-public-config",
+    { method: "GET" }
+  );
+  if (error || !data?.public_key) {
+    throw new Error("Loja sem conta Mercado Pago conectada.");
+  }
+  return String(data.public_key);
+}
+
+type CardPaymentResult = {
+  status: "approved" | "rejected" | "pending";
+  statusDetail: string;
+};
+
+async function requestCardPayment(
+  orderId: number,
+  paymentType: "credit_card" | "debit_card",
+  data: CardFormData
+): Promise<CardPaymentResult> {
+  const { data: result, error } = await supabase.functions.invoke(
+    "mercadopago-card",
+    {
+      body: {
+        order_id: orderId,
+        token: data.token,
+        payment_method_id: data.paymentMethodId,
+        payment_type: paymentType,
+        installments:
+          paymentType === "debit_card"
+            ? 1
+            : Number(data.installments || 1),
+        payer_email: data.cardholderEmail,
+        identification_type: data.identificationType || "CPF",
+        identification_number: data.identificationNumber,
+      },
+    }
+  );
+  if (error || !result?.status) {
+    throw new Error("Não conseguimos processar o cartão agora.");
+  }
+  return {
+    status: result.status,
+    statusDetail: String(result.status_detail ?? ""),
+  };
+}
+
+// Motivos de recusa do Mercado Pago em português claro para a cliente.
+function cardRejectionMessage(statusDetail: string): string {
+  const messages: Record<string, string> = {
+    cc_rejected_insufficient_amount:
+      "Saldo ou limite insuficiente neste cartão.",
+    cc_rejected_bad_filled_card_number:
+      "Confira o número do cartão e tente de novo.",
+    cc_rejected_bad_filled_date:
+      "Confira a validade do cartão e tente de novo.",
+    cc_rejected_bad_filled_security_code:
+      "Confira o código de segurança (CVV) e tente de novo.",
+    cc_rejected_bad_filled_other:
+      "Confira os dados do cartão e tente de novo.",
+    cc_rejected_card_disabled:
+      "Este cartão está bloqueado. Ligue para o banco ou use outro cartão.",
+    cc_rejected_card_error:
+      "Não conseguimos validar este cartão. Tente outro ou pague com Pix.",
+    cc_rejected_duplicated_payment:
+      "Este pagamento já foi feito. Confira antes de tentar de novo.",
+    cc_rejected_high_risk:
+      "O banco recusou por segurança. Tente outro cartão ou pague com Pix.",
+    cc_rejected_invalid_installments:
+      "Parcelamento não aceito neste cartão. Tente em 1x ou pague com Pix.",
+    cc_rejected_max_attempts:
+      "Muitas tentativas neste cartão. Aguarde um pouco ou pague com Pix.",
+    cc_rejected_other_reason:
+      "O banco recusou o pagamento. Tente outro cartão ou pague com Pix.",
+    invalid_card_data:
+      "Dados do cartão inválidos ou expirados. Confira e tente de novo.",
+  };
+  return (
+    messages[statusDetail] ||
+    "O pagamento não foi aprovado. Tente outro cartão ou pague com Pix."
+  );
+}
+
 async function fetchPaymentStatus(orderId: number): Promise<{
   paymentStatus: string;
   paidAt: string | null;
@@ -1097,6 +1228,19 @@ function Cart({
 
   const [pixPayment, setPixPayment] =
     useState<PixPaymentData | null>(null);
+
+  const [cardPublicKey, setCardPublicKey] = useState<string | null>(null);
+  const [cardConfigError, setCardConfigError] = useState("");
+  const [cardPaying, setCardPaying] = useState(false);
+  const [cardResult, setCardResult] = useState<{
+    orderId: number;
+    total: number;
+    status: "approved" | "rejected" | "pending" | "error";
+    message: string;
+  } | null>(null);
+  const cardFormRef = useRef<MercadoPagoCardForm | null>(null);
+  const cardOrderRef = useRef<{ id: number; total: number } | null>(null);
+  const cardSubmitRef = useRef<(event: Event) => void>(() => {});
 
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptUploading, setReceiptUploading] = useState(false);
@@ -1600,6 +1744,88 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
     );
   };
 
+  // Cria pedido + itens no banco. Usado pelo Pix, WhatsApp e cartão.
+  const insertOrderRecord = async (): Promise<{ id: number } | null> => {
+    const addressText =
+      method === "delivery"
+        ? `${fields.address}, ${fields.number}${
+            fields.complement ? ` — ${fields.complement}` : ""
+          }, ${fields.district}${
+            fields.reference
+              ? ` — Referência: ${fields.reference}`
+              : ""
+          }`
+        : "Retirada";
+
+    const { data: order, error: orderError } = await supabase
+      .from("orders")
+      .insert({
+        customer_name: fields.name.trim(),
+        customer_phone: "",
+        order_type: method,
+        status: "new",
+        total,
+        payment_method: paymentMethodLabels[paymentMethod],
+        address: addressText,
+      })
+      .select("id")
+      .single();
+
+    if (orderError || !order) {
+      console.error("ERRO AO CRIAR PEDIDO:", orderError);
+      alert("Não foi possível registrar o pedido. Tente novamente.");
+      return null;
+    }
+
+    const orderItems = items.map((item) => {
+      const unitPrice =
+        getProductBasePrice(item.product) +
+        (item.flavor?.price || 0) +
+        item.addOns.reduce((sum, addOn) => sum + addOn.price, 0);
+
+      const options = [
+        item.flavor?.name ? `Sabor: ${item.flavor.name}` : "",
+        item.addOns.length
+          ? `Adicionais: ${item.addOns
+              .map((a) => a.name)
+              .join(", ")}`
+          : "",
+        item.product.promo_active &&
+        item.product.promo_price !== null
+          ? `Promoção: de ${money(
+              item.product.price
+            )} por ${money(item.product.promo_price)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" — ");
+
+      return {
+        order_id: order.id,
+        product_id: item.product.id,
+        product_name: item.product.name,
+        quantity: item.quantity,
+        unit_price: unitPrice,
+        options,
+        subtotal: unitPrice * item.quantity,
+      };
+    });
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .insert(orderItems);
+
+    if (itemsError) {
+      console.error("ERRO AO SALVAR ITENS DO PEDIDO:", itemsError);
+      alert(
+        "O pedido foi criado, mas não conseguimos salvar os itens. Tente novamente."
+      );
+      return null;
+    }
+
+    return { id: Number(order.id) };
+  };
+
   const finishOrder = async () => {
     if (!items.length) return;
 
@@ -1650,82 +1876,8 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
           )
         : null;
 
-    const addressText =
-      method === "delivery"
-        ? `${fields.address}, ${fields.number}${
-            fields.complement ? ` — ${fields.complement}` : ""
-          }, ${fields.district}${
-            fields.reference
-              ? ` — Referência: ${fields.reference}`
-              : ""
-          }`
-        : "Retirada";
-
-    const { data: order, error: orderError } = await supabase
-      .from("orders")
-      .insert({
-        customer_name: fields.name.trim(),
-        customer_phone: "",
-        order_type: method,
-        status: "new",
-        total,
-        payment_method: paymentMethodLabels[paymentMethod],
-        address: addressText,
-      })
-      .select("id")
-      .single();
-
-    if (orderError || !order) {
-      console.error("ERRO AO CRIAR PEDIDO:", orderError);
-      alert("Não foi possível registrar o pedido. Tente novamente.");
-      return;
-    }
-
-    const orderItems = items.map((item) => {
-      const unitPrice =
-        getProductBasePrice(item.product) +
-        (item.flavor?.price || 0) +
-        item.addOns.reduce((sum, addOn) => sum + addOn.price, 0);
-
-      const options = [
-        item.flavor?.name ? `Sabor: ${item.flavor.name}` : "",
-        item.addOns.length
-          ? `Adicionais: ${item.addOns
-              .map((a) => a.name)
-              .join(", ")}`
-          : "",
-        item.product.promo_active &&
-        item.product.promo_price !== null
-          ? `Promoção: de ${money(
-              item.product.price
-            )} por ${money(item.product.promo_price)}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" — ");
-
-      return {
-        order_id: order.id,
-        product_id: item.product.id,
-        product_name: item.product.name,
-        quantity: item.quantity,
-        unit_price: unitPrice,
-        options,
-        subtotal: unitPrice * item.quantity,
-      };
-    });
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .insert(orderItems);
-
-    if (itemsError) {
-      console.error("ERRO AO SALVAR ITENS DO PEDIDO:", itemsError);
-      alert(
-        "O pedido foi criado, mas não conseguimos salvar os itens. Tente novamente."
-      );
-      return;
-    }
+    const order = await insertOrderRecord();
+    if (!order) return;
 
     if (paymentMethod === "pix") {
       if (pixDinamicoAtivo) {
@@ -1880,6 +2032,413 @@ Aguardo a confirmação da disponibilidade${
       "noopener,noreferrer"
     );
   };
+
+  // --- Cartão na tela (Fase 4.4) ---
+  const cardCheckoutActive =
+    pixDinamicoAtivo &&
+    (paymentMethod === "credit_card" || paymentMethod === "debit_card");
+
+  // Busca a public key da loja só quando o cartão está selecionado.
+  useEffect(() => {
+    if (!cardCheckoutActive || cardPublicKey) return;
+    let cancelled = false;
+    setCardConfigError("");
+    fetchCardPublicKey()
+      .then((key) => {
+        if (!cancelled) setCardPublicKey(key);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCardConfigError(
+            "Pagamento com cartão indisponível agora. Você pode pagar com Pix."
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cardCheckoutActive, cardPublicKey]);
+
+  // Monta o CardForm (campos seguros do Mercado Pago). Remonta se o total
+  // mudar, para as parcelas acompanharem o valor.
+  useEffect(() => {
+    if (!cardCheckoutActive || !cardPublicKey) return;
+    let cancelled = false;
+    let form: MercadoPagoCardForm | null = null;
+
+    loadMercadoPagoSdk()
+      .then(() => {
+        if (cancelled || !window.MercadoPago) return;
+        const mp = new window.MercadoPago(cardPublicKey, {
+          locale: "pt-BR",
+        });
+        form = mp.cardForm({
+          amount: total.toFixed(2),
+          iframe: true,
+          form: {
+            id: "form-checkout",
+            cardNumber: {
+              id: "form-checkout__cardNumber",
+              placeholder: "Número do cartão",
+            },
+            expirationDate: {
+              id: "form-checkout__expirationDate",
+              placeholder: "MM/AA",
+            },
+            securityCode: {
+              id: "form-checkout__securityCode",
+              placeholder: "CVV",
+            },
+            cardholderName: {
+              id: "form-checkout__cardholderName",
+              placeholder: "Nome impresso no cartão",
+            },
+            issuer: { id: "form-checkout__issuer" },
+            installments: { id: "form-checkout__installments" },
+            identificationType: {
+              id: "form-checkout__identificationType",
+            },
+            identificationNumber: {
+              id: "form-checkout__identificationNumber",
+              placeholder: "CPF do titular",
+            },
+            cardholderEmail: {
+              id: "form-checkout__cardholderEmail",
+              placeholder: "Seu e-mail",
+            },
+          },
+          callbacks: {
+            onFormMounted: (error: unknown) => {
+              if (error && !cancelled) {
+                setCardConfigError(
+                  "Não conseguimos abrir o formulário seguro do cartão. Você pode pagar com Pix."
+                );
+              }
+            },
+            onSubmit: (event: Event) => cardSubmitRef.current(event),
+          },
+        });
+        cardFormRef.current = form;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCardConfigError(
+            "Pagamento com cartão indisponível agora. Você pode pagar com Pix."
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      form?.unmount?.();
+      if (cardFormRef.current === form) cardFormRef.current = null;
+    };
+  }, [cardCheckoutActive, cardPublicKey, total]);
+
+  const validateCheckoutBasics = (): boolean => {
+    if (!items.length) return false;
+    if (!fields.name.trim()) {
+      document.getElementById("customer-name")?.focus();
+      return false;
+    }
+    if (!isValidEmail(fields.email)) {
+      document.getElementById("form-checkout__cardholderEmail")?.focus();
+      return false;
+    }
+    if (
+      method === "delivery" &&
+      (!fields.address.trim() ||
+        !fields.number.trim() ||
+        !fields.district.trim())
+    ) {
+      document.getElementById("customer-address")?.focus();
+      return false;
+    }
+    if (method === "delivery" && deliveryFee <= 0) {
+      alert("Selecione uma localidade de entrega válida.");
+      return false;
+    }
+    return true;
+  };
+
+  // Submit do CardForm: o cartão já foi tokenizado pelo Mercado Pago.
+  // Cria o pedido (ou reusa o da tentativa recusada), cobra e mostra o
+  // resultado. Token é de uso único: nova tentativa gera token novo.
+  const handleCardSubmit = async (event: Event) => {
+    event.preventDefault();
+    if (cardPaying || !cardFormRef.current) return;
+    if (!validateCheckoutBasics()) return;
+
+    const currentStoreStatus = await fetchStoreSettings();
+    if (!currentStoreStatus?.isOpen) {
+      alert("A loja está fechada no momento. Tente novamente mais tarde.");
+      return;
+    }
+
+    setCardPaying(true);
+    setCardResult(null);
+
+    try {
+      let orderId = cardOrderRef.current?.id;
+      if (!orderId || cardOrderRef.current?.total !== total) {
+        const order = await insertOrderRecord();
+        if (!order) return;
+        orderId = order.id;
+        cardOrderRef.current = { id: orderId, total };
+      }
+
+      const data = cardFormRef.current.getCardFormData();
+      if (!data.token || !data.paymentMethodId) {
+        setCardResult({
+          orderId,
+          total,
+          status: "rejected",
+          message:
+            "Confira os dados do cartão e tente de novo, ou pague com Pix.",
+        });
+        return;
+      }
+
+      const result = await requestCardPayment(
+        orderId,
+        paymentMethod === "debit_card" ? "debit_card" : "credit_card",
+        { ...data, cardholderEmail: fields.email.trim() }
+      );
+
+      if (result.status === "approved") {
+        cardOrderRef.current = null;
+        setCardResult({
+          orderId,
+          total,
+          status: "approved",
+          message: `Recebemos seu pagamento de ${money(total)} no cartão. Seu pedido #${orderId} já está com a loja.`,
+        });
+        return;
+      }
+
+      if (result.status === "pending") {
+        // Confirmação pode levar alguns segundos: consulta antes de
+        // deixar a cliente sem resposta.
+        for (let attempt = 0; attempt < 8; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          const status = await fetchPaymentStatus(orderId);
+          if (status?.paymentStatus === "paid") {
+            cardOrderRef.current = null;
+            setCardResult({
+              orderId,
+              total,
+              status: "approved",
+              message: `Recebemos seu pagamento de ${money(total)} no cartão. Seu pedido #${orderId} já está com a loja.`,
+            });
+            return;
+          }
+        }
+        setCardResult({
+          orderId,
+          total,
+          status: "pending",
+          message:
+            "O banco ainda está confirmando o pagamento. Não pague de novo: a loja recebe a confirmação automaticamente e seu pedido já está guardado.",
+        });
+        return;
+      }
+
+      setCardResult({
+        orderId,
+        total,
+        status: "rejected",
+        message: cardRejectionMessage(result.statusDetail),
+      });
+    } catch (cardError) {
+      console.error("ERRO AO PAGAR COM CARTÃO:", cardError);
+      setCardResult({
+        orderId: cardOrderRef.current?.id ?? 0,
+        total,
+        status: "error",
+        message:
+          "Não conseguimos processar o cartão agora. Tente de novo ou pague com Pix.",
+      });
+    } finally {
+      setCardPaying(false);
+    }
+  };
+
+  cardSubmitRef.current = (event: Event) => {
+    void handleCardSubmit(event);
+  };
+
+  // Saída da recusa: Pix dinâmico no mesmo pedido já criado.
+  const payCardOrderWithPix = async () => {
+    const orderId = cardResult?.orderId || cardOrderRef.current?.id;
+    if (!orderId) return;
+    const payerEmail = fields.email.trim();
+    setCardResult(null);
+    setPaymentMethod("pix");
+    savePendingOrder(orderId, {
+      dynamic: true,
+      total,
+      payerEmail,
+      expiresAt: null,
+    });
+    setPixPayment({
+      orderId,
+      total,
+      payload: "",
+      mode: "dynamic",
+      status: "loading",
+      payerEmail,
+    });
+    try {
+      const dynamicPix = await requestDynamicPix(orderId, total, payerEmail);
+      savePendingOrder(orderId, {
+        dynamic: true,
+        total,
+        payerEmail,
+        expiresAt: dynamicPix.expiresAt,
+        payload: dynamicPix.payload,
+        qrCodeBase64: dynamicPix.qrCodeBase64,
+      });
+      setPixPayment({
+        orderId,
+        total,
+        payload: dynamicPix.payload,
+        mode: "dynamic",
+        qrCodeBase64: dynamicPix.qrCodeBase64,
+        expiresAt: dynamicPix.expiresAt,
+        payerEmail,
+        status: "waiting",
+      });
+    } catch {
+      setPixPayment({
+        orderId,
+        total,
+        payload: "",
+        mode: "dynamic",
+        payerEmail,
+        status: "error",
+        errorMessage:
+          "Não conseguimos gerar o Pix agora. Tente gerar de novo ou use a opção Não consegui pagar.",
+      });
+    }
+  };
+
+  const openWhatsAppAfterCard = () => {
+    if (!cardResult) return;
+    const message = `Olá! Fiz o pagamento via cartão do meu pedido na Maré de Doçuras.\n\nPEDIDO #${cardResult.orderId}\nVALOR: ${money(cardResult.total)}\nNome: ${fields.name}\nForma de recebimento: ${
+      method === "delivery" ? "Entrega" : "Retirada"
+    }\n\nPagamento confirmado na tela. Aguardo a confirmação do pedido. Obrigado!`;
+    window.open(
+      `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
+  };
+
+  if (cardResult) {
+    const approved = cardResult.status === "approved";
+    const pending = cardResult.status === "pending";
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
+        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[#FFF9F2] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
+          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
+            <div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#079FA6]">
+                Pagamento via cartão
+              </p>
+              <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
+                Pedido #{cardResult.orderId}
+              </h2>
+            </div>
+            <button
+              onClick={onClose}
+              className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white"
+              aria-label="Fechar"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+
+          <div className="space-y-2 p-2 sm:space-y-4 sm:p-5">
+            <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
+              <span className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#078E95]">
+                Valor exato do pedido
+              </span>
+              <strong className="mt-0.5 block text-xl text-[#079FA6] sm:text-2xl">
+                {money(cardResult.total)}
+              </strong>
+            </div>
+
+            {approved ? (
+              <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] p-6 text-center sm:rounded-2xl">
+                <p className="text-3xl">✅</p>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-[#3F3530]">
+                  Pagamento confirmado!
+                </h3>
+                <p className="mt-1 text-sm text-[#6E5D55]">
+                  {cardResult.message}
+                </p>
+                <button
+                  type="button"
+                  onClick={openWhatsAppAfterCard}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#20BD5A]"
+                >
+                  <Icon name="whatsapp" />
+                  Avisar a loja no WhatsApp
+                </button>
+              </div>
+            ) : (
+              <div
+                className={`rounded-lg border-2 p-4 text-center sm:rounded-2xl ${
+                  pending
+                    ? "border-[#E9C46A] bg-[#FFF8E6]"
+                    : "border-[#E53935] bg-[#FFF0E8]"
+                }`}
+              >
+                <h3
+                  className={`text-sm font-extrabold ${
+                    pending ? "text-[#8A6D00]" : "text-[#C62828]"
+                  }`}
+                >
+                  {pending
+                    ? "Confirmando com o banco…"
+                    : "Pagamento não aprovado"}
+                </h3>
+                <p className="mt-1 text-xs leading-snug text-[#6E5D55]">
+                  {cardResult.message}
+                </p>
+                {!pending && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setCardResult(null)}
+                      className="mt-3 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[#078c92]"
+                    >
+                      Tentar outro cartão
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void payCardOrderWithPix()}
+                      className="mt-2 flex w-full items-center justify-center rounded-full bg-[#1EAD72] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[#189762]"
+                    >
+                      🟢 Pagar com Pix
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (pixPayment?.mode === "dynamic") {
     const dynamicQrUrl =
@@ -2475,6 +3034,145 @@ Aguardo a confirmação da disponibilidade${
                 </div>
               </section>
 
+              {cardCheckoutActive && (
+                <section className="mt-5 rounded-[20px] border border-[#E6DAD0] bg-white p-4">
+                  <h3 className="text-sm font-extrabold text-[#443A35]">
+                    💳 Dados do cartão
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#817168]">
+                    Pagamento seguro dentro da tela, direto na conta da
+                    loja. O número do cartão não passa pelo nosso sistema.
+                  </p>
+
+                  {cardConfigError ? (
+                    <div className="mt-3 rounded-2xl border border-red-100 bg-red-50 p-4">
+                      <p className="text-xs font-bold leading-relaxed text-red-700">
+                        {cardConfigError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod("pix")}
+                        className="mt-3 flex w-full items-center justify-center rounded-full bg-[#1EAD72] px-4 py-2.5 text-[13px] font-extrabold text-white"
+                      >
+                        🟢 Pagar com Pix
+                      </button>
+                    </div>
+                  ) : !cardPublicKey ? (
+                    <p className="mt-3 text-xs font-bold text-[#817168]">
+                      Abrindo pagamento seguro…
+                    </p>
+                  ) : (
+                    <form id="form-checkout" className="mt-3 grid grid-cols-2 gap-3">
+                      <label className="col-span-2 block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          Número do cartão
+                        </span>
+                        <div
+                          id="form-checkout__cardNumber"
+                          className="input mp-secure-field"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          Validade
+                        </span>
+                        <div
+                          id="form-checkout__expirationDate"
+                          className="input mp-secure-field"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          CVV
+                        </span>
+                        <div
+                          id="form-checkout__securityCode"
+                          className="input mp-secure-field"
+                        />
+                      </label>
+
+                      <label className="col-span-2 block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          Nome impresso no cartão
+                        </span>
+                        <input
+                          id="form-checkout__cardholderName"
+                          className="input w-full"
+                          autoComplete="cc-name"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          Documento
+                        </span>
+                        <select
+                          id="form-checkout__identificationType"
+                          className="input w-full"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          CPF do titular
+                        </span>
+                        <input
+                          id="form-checkout__identificationNumber"
+                          className="input w-full"
+                          inputMode="numeric"
+                          autoComplete="off"
+                        />
+                      </label>
+
+                      <label className="col-span-2 block">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                          Seu e-mail
+                        </span>
+                        <input
+                          id="form-checkout__cardholderEmail"
+                          type="email"
+                          className="input w-full"
+                          autoComplete="email"
+                          value={fields.email}
+                          onChange={(e) =>
+                            updateField("email", e.target.value)
+                          }
+                        />
+                      </label>
+
+                      {paymentMethod === "credit_card" && (
+                        <label className="col-span-2 block">
+                          <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                            Parcelas
+                          </span>
+                          <select
+                            id="form-checkout__installments"
+                            className="input w-full"
+                          />
+                        </label>
+                      )}
+                      {paymentMethod === "debit_card" && (
+                        <select
+                          id="form-checkout__installments"
+                          className="hidden"
+                          aria-hidden="true"
+                          tabIndex={-1}
+                        />
+                      )}
+
+                      <select
+                        id="form-checkout__issuer"
+                        className="hidden"
+                        aria-hidden="true"
+                        tabIndex={-1}
+                      />
+                    </form>
+                  )}
+                </section>
+              )}
+
               <section className="mt-7">
                 <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
                   {method === "delivery"
@@ -2639,6 +3337,8 @@ Aguardo a confirmação da disponibilidade${
                 <p className="mt-4 border-t border-[#BFE3E1] pt-4 text-xs leading-relaxed text-[#56706E]">
                   {paymentMethod === "pix"
                     ? "Ao finalizar, o QR Code e o Pix copia e cola serão exibidos com o valor exato do pedido."
+                    : cardCheckoutActive
+                    ? "Ao pagar, o cartão é cobrado na hora dentro da tela e a confirmação aparece aqui, sem comprovante."
                     : `Seu pedido será enviado pelo WhatsApp após ${
                         method === "delivery"
                           ? "verificarmos a disponibilidade e os dados da entrega"
@@ -2652,22 +3352,45 @@ Aguardo a confirmação da disponibilidade${
 
         {!!items.length && (
           <div className="border-t border-[#E9DDD1] bg-white p-5 sm:px-7">
-            <button
-              onClick={finishOrder}
-              disabled={
-                !storeOpen ||
-                (method === "delivery" &&
-                  (!fields.district || deliveryFee <= 0))
-              }
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1EAD72] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(30,173,114,.2)] transition hover:-translate-y-0.5 hover:bg-[#189762] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] disabled:shadow-none"
-            >
-              {paymentMethod === "pix" ? "🟢 Gerar pagamento Pix" : (
-                <>
-                  <Icon name="whatsapp" />
-                  Finalizar pelo WhatsApp
-                </>
-              )}
-            </button>
+            {cardCheckoutActive ? (
+              <button
+                type="submit"
+                form="form-checkout"
+                onClick={(event) => {
+                  if (!validateCheckoutBasics()) event.preventDefault();
+                }}
+                disabled={
+                  !storeOpen ||
+                  cardPaying ||
+                  !cardPublicKey ||
+                  !!cardConfigError ||
+                  (method === "delivery" &&
+                    (!fields.district || deliveryFee <= 0))
+                }
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1EAD72] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(30,173,114,.2)] transition hover:-translate-y-0.5 hover:bg-[#189762] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] disabled:shadow-none"
+              >
+                {cardPaying
+                  ? "Processando pagamento…"
+                  : `💳 Pagar ${money(total)} no cartão`}
+              </button>
+            ) : (
+              <button
+                onClick={finishOrder}
+                disabled={
+                  !storeOpen ||
+                  (method === "delivery" &&
+                    (!fields.district || deliveryFee <= 0))
+                }
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1EAD72] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(30,173,114,.2)] transition hover:-translate-y-0.5 hover:bg-[#189762] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] disabled:shadow-none"
+              >
+                {paymentMethod === "pix" ? "🟢 Gerar pagamento Pix" : (
+                  <>
+                    <Icon name="whatsapp" />
+                    Finalizar pelo WhatsApp
+                  </>
+                )}
+              </button>
+            )}
           </div>
         )}
       </aside>

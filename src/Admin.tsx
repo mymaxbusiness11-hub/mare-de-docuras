@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { supabase } from "./lib/supabase";
+import {
+  currentPushState,
+  disablePush,
+  enablePush,
+  isInstalledApp,
+  isIos,
+  type PushState,
+} from "./lib/push";
 
 
 
@@ -380,6 +388,41 @@ export default function Admin() {
   const [mercadoPagoError, setMercadoPagoError] = useState("");
 
   const [mercadoPagoNotice, setMercadoPagoNotice] = useState<"conectado" | "erro" | "">("");
+
+  // Aviso de pedido novo no celular (Camada 2): Web Push neste aparelho.
+  const [pushState, setPushState] = useState<PushState>("off");
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState("");
+
+  useEffect(() => {
+    if (loggedIn) void currentPushState().then(setPushState);
+  }, [loggedIn]);
+
+  async function togglePush() {
+    setPushBusy(true);
+    setPushError("");
+    try {
+      if (pushState === "on") {
+        await disablePush();
+        setPushState("off");
+      } else {
+        await enablePush();
+        setPushState("on");
+      }
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      setPushError(
+        code === "permissao-negada"
+          ? "Permissão negada. Libere as notificações deste site nas configurações do aparelho e tente de novo."
+          : code === "sessao-expirada"
+            ? "Sua sessão expirou. Saia e entre de novo no painel para ativar."
+            : "Não foi possível ativar os avisos agora. Confira a internet e tente de novo."
+      );
+      void currentPushState().then(setPushState);
+    } finally {
+      setPushBusy(false);
+    }
+  }
 
   // Aviso de pedido novo (Camada 1): som + destaque + título piscando.
   const [soundEnabled, setSoundEnabled] = useState(
@@ -3723,6 +3766,69 @@ async function deleteCakeRequest(request: CakeRequest) {
                 </div>
 
 
+
+
+                <div className="rounded-2xl border border-gray-100 bg-white p-5">
+
+                  <p className="text-xs font-bold uppercase tracking-wide text-[#e58b9c]">Avisos no celular</p>
+
+                  <h3 className="font-bold text-gray-800 mt-1">Pedido novo apita no seu celular</h3>
+
+                  <p className="text-sm text-gray-500 mt-1">
+
+                    Ative neste aparelho para receber um aviso a cada pedido novo, mesmo com o painel fechado. O aviso mostra só o número do pedido, sem valor. Vale para este celular: se trocar de aparelho, ative de novo nele.
+
+                  </p>
+
+                  {pushState === "on" && (
+
+                    <p className="text-sm font-semibold text-green-700 bg-green-50 border border-green-100 rounded-xl px-4 py-3 mt-4">✅ Avisos ativados neste aparelho</p>
+
+                  )}
+
+                  {pushState === "denied" && (
+
+                    <p className="text-sm font-semibold text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 mt-4">As notificações deste site estão bloqueadas neste aparelho. Libere nas configurações do navegador e volte aqui.</p>
+
+                  )}
+
+                  {pushState === "unsupported" && isIos() && !isInstalledApp() && (
+
+                    <p className="text-sm font-semibold text-yellow-800 bg-yellow-50 border border-yellow-100 rounded-xl px-4 py-3 mt-4">No iPhone, primeiro instale o painel na tela inicial: toque em Compartilhar e depois em &quot;Adicionar à Tela de Início&quot;. Abra o painel pelo ícone novo e ative os avisos aqui.</p>
+
+                  )}
+
+                  {pushState === "unsupported" && !(isIos() && !isInstalledApp()) && (
+
+                    <p className="text-sm font-semibold text-yellow-800 bg-yellow-50 border border-yellow-100 rounded-xl px-4 py-3 mt-4">Este navegador não suporta avisos. Tente pelo Chrome atualizado ou instale o painel na tela inicial.</p>
+
+                  )}
+
+                  {pushError && (
+
+                    <p className="text-sm font-semibold text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 mt-4">{pushError}</p>
+
+                  )}
+
+                  {(pushState === "off" || pushState === "on") && (
+
+                    <button
+
+                      onClick={togglePush}
+
+                      disabled={pushBusy}
+
+                      className={`rounded-xl px-5 py-3 text-sm font-bold text-white transition disabled:opacity-50 mt-4 ${pushState === "on" ? "bg-gray-400 hover:bg-gray-500" : "bg-[#e58b9c] hover:bg-[#d9778a]"}`}
+
+                    >
+
+                      {pushBusy ? "Aguarde..." : pushState === "on" ? "Desativar avisos neste celular" : "Ativar avisos neste celular"}
+
+                    </button>
+
+                  )}
+
+                </div>
 
                 <div className="rounded-2xl border border-yellow-100 bg-yellow-50 p-5">
 

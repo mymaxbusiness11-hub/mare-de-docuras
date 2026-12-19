@@ -379,9 +379,23 @@ export default function Admin() {
 
   const [mercadoPagoError, setMercadoPagoError] = useState("");
 
+  const [mercadoPagoNotice, setMercadoPagoNotice] = useState<"conectado" | "erro" | "">("");
+
 
 
   useEffect(() => {
+
+    const mpResult = new URLSearchParams(window.location.search).get("mp");
+
+    if (mpResult === "conectado" || mpResult === "erro") {
+
+      setMercadoPagoNotice(mpResult);
+
+      setSection("settings");
+
+      window.history.replaceState(null, "", window.location.pathname);
+
+    }
 
     checkSession();
 
@@ -3481,6 +3495,18 @@ async function deleteCakeRequest(request: CakeRequest) {
                     Conecte a conta Mercado Pago da loja para receber os pagamentos direto nela, sem passar por terceiros. Você autoriza no site do Mercado Pago, sem compartilhar sua senha, e pode revogar a autorização quando quiser. Conectar é o primeiro passo: o pagamento automático no cardápio é ligado depois da conexão confirmada.
 
                   </p>
+
+                  {mercadoPagoNotice === "conectado" && (
+
+                    <p className="text-sm font-semibold text-green-700 bg-green-50 border border-green-100 rounded-xl px-4 py-3 mt-4">✅ Conta Mercado Pago conectada</p>
+
+                  )}
+
+                  {mercadoPagoNotice === "erro" && (
+
+                    <p className="text-sm font-semibold text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 mt-4">Não foi possível conectar. Tente de novo.</p>
+
+                  )}
 
                   {mercadoPagoError && (
 

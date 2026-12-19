@@ -387,6 +387,9 @@ export default function Admin() {
   );
   const [unseenAlerts, setUnseenAlerts] = useState<string[]>([]);
   const [alertsSilenced, setAlertsSilenced] = useState(false);
+  const [soundUntil, setSoundUntil] = useState(0);
+  // Corte: só alerta o que for criado depois do painel aberto.
+  const panelOpenedAtRef = useRef(Date.now());
   const audioContextRef = useRef<AudioContext | null>(null);
   const knownOrdersRef = useRef<Map<number, string> | null>(null);
   const knownCakesRef = useRef<Set<number> | null>(null);
@@ -445,7 +448,11 @@ export default function Admin() {
     const fresh: string[] = [];
     for (const order of orders) {
       const before = knownOrdersRef.current.get(order.id);
-      if (before === undefined && (order.status === "new" || order.status === "paid")) {
+      if (
+        before === undefined &&
+        (order.status === "new" || order.status === "paid") &&
+        new Date(order.created_at).getTime() > panelOpenedAtRef.current
+      ) {
         fresh.push(`order:${order.id}`);
       } else if (before !== undefined && before !== "paid" && order.status === "paid") {
         fresh.push(`order:${order.id}`);
@@ -454,6 +461,7 @@ export default function Admin() {
     knownOrdersRef.current = current;
     if (fresh.length > 0) {
       setAlertsSilenced(false);
+      setSoundUntil(Date.now() + 5 * 60 * 1000);
       setUnseenAlerts((prev) => [...new Set([...prev, ...fresh])]);
     }
   }, [orders, loadingOrders]);
@@ -465,23 +473,36 @@ export default function Admin() {
       return;
     }
     const fresh = cakeRequests
-      .filter((c) => !knownCakesRef.current!.has(c.id) && c.status === "pending")
+      .filter(
+        (c) =>
+          !knownCakesRef.current!.has(c.id) &&
+          c.status === "pending" &&
+          new Date(c.created_at).getTime() > panelOpenedAtRef.current
+      )
       .map((c) => `cake:${c.id}`);
     knownCakesRef.current = current;
     if (fresh.length > 0) {
       setAlertsSilenced(false);
+      setSoundUntil(Date.now() + 5 * 60 * 1000);
       setUnseenAlerts((prev) => [...new Set([...prev, ...fresh])]);
     }
   }, [cakeRequests, loadingCakeRequests]);
 
-  // Som repetindo a cada 8s até abrir o pedido ou silenciar.
+  // Som repetindo a cada 8s até abrir, silenciar ou passar 5 minutos.
+  // Depois dos 5 min o destaque e o título continuam; pedido novo volta a apitar.
   useEffect(() => {
     if (!soundEnabled || alertsSilenced || unseenAlerts.length === 0) return;
+    const remaining = soundUntil - Date.now();
+    if (remaining <= 0) return;
     playBell();
     const timer = setInterval(playBell, 8000);
-    return () => clearInterval(timer);
+    const stop = setTimeout(() => setSoundUntil(0), remaining);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(stop);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [soundEnabled, alertsSilenced, unseenAlerts.length]);
+  }, [soundEnabled, alertsSilenced, unseenAlerts.length, soundUntil]);
 
   // Título da aba piscando enquanto houver pedido não aberto.
   useEffect(() => {

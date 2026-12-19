@@ -979,7 +979,7 @@ async function requestDynamicPix(
   payerEmail: string
 ): Promise<DynamicPixResponse> {
   const { data, error } = await supabase.functions.invoke(
-    "mercadopago-pix-test",
+    "mercadopago-pix",
     {
       body: {
         order_id: orderId,

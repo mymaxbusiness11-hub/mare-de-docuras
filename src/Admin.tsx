@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { supabase } from "./lib/supabase";
 
@@ -381,6 +381,137 @@ export default function Admin() {
 
   const [mercadoPagoNotice, setMercadoPagoNotice] = useState<"conectado" | "erro" | "">("");
 
+  // Aviso de pedido novo (Camada 1): som + destaque + título piscando.
+  const [soundEnabled, setSoundEnabled] = useState(
+    () => localStorage.getItem("mare-aviso-som") === "on"
+  );
+  const [unseenAlerts, setUnseenAlerts] = useState<string[]>([]);
+  const [alertsSilenced, setAlertsSilenced] = useState(false);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const knownOrdersRef = useRef<Map<number, string> | null>(null);
+  const knownCakesRef = useRef<Set<number> | null>(null);
+  const originalTitleRef = useRef(document.title);
+
+  function playBell() {
+    try {
+      const ctx =
+        audioContextRef.current ??
+        new (window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext)();
+      audioContextRef.current = ctx;
+      if (ctx.state === "suspended") void ctx.resume();
+      [880, 1174.66].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + i * 0.18;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.7);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.75);
+      });
+    } catch {
+      // Sem áudio disponível: destaque e título continuam avisando.
+    }
+  }
+
+  function toggleSound() {
+    if (soundEnabled) {
+      setSoundEnabled(false);
+      localStorage.setItem("mare-aviso-som", "off");
+    } else {
+      setSoundEnabled(true);
+      localStorage.setItem("mare-aviso-som", "on");
+      playBell();
+    }
+  }
+
+  function markAlertSeen(key: string) {
+    setUnseenAlerts((current) => current.filter((item) => item !== key));
+  }
+
+  // Detecta pedido novo/pago e bolo novo comparando com a leitura anterior.
+  // A primeira leitura só registra o que já existe, sem avisar.
+  useEffect(() => {
+    const current = new Map(orders.map((o) => [o.id, o.status]));
+    if (knownOrdersRef.current === null) {
+      if (orders.length > 0 || !loadingOrders) knownOrdersRef.current = current;
+      return;
+    }
+    const fresh: string[] = [];
+    for (const order of orders) {
+      const before = knownOrdersRef.current.get(order.id);
+      if (before === undefined && (order.status === "new" || order.status === "paid")) {
+        fresh.push(`order:${order.id}`);
+      } else if (before !== undefined && before !== "paid" && order.status === "paid") {
+        fresh.push(`order:${order.id}`);
+      }
+    }
+    knownOrdersRef.current = current;
+    if (fresh.length > 0) {
+      setAlertsSilenced(false);
+      setUnseenAlerts((prev) => [...new Set([...prev, ...fresh])]);
+    }
+  }, [orders, loadingOrders]);
+
+  useEffect(() => {
+    const current = new Set(cakeRequests.map((c) => c.id));
+    if (knownCakesRef.current === null) {
+      if (cakeRequests.length > 0 || !loadingCakeRequests) knownCakesRef.current = current;
+      return;
+    }
+    const fresh = cakeRequests
+      .filter((c) => !knownCakesRef.current!.has(c.id) && c.status === "pending")
+      .map((c) => `cake:${c.id}`);
+    knownCakesRef.current = current;
+    if (fresh.length > 0) {
+      setAlertsSilenced(false);
+      setUnseenAlerts((prev) => [...new Set([...prev, ...fresh])]);
+    }
+  }, [cakeRequests, loadingCakeRequests]);
+
+  // Som repetindo a cada 8s até abrir o pedido ou silenciar.
+  useEffect(() => {
+    if (!soundEnabled || alertsSilenced || unseenAlerts.length === 0) return;
+    playBell();
+    const timer = setInterval(playBell, 8000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [soundEnabled, alertsSilenced, unseenAlerts.length]);
+
+  // Título da aba piscando enquanto houver pedido não aberto.
+  useEffect(() => {
+    if (unseenAlerts.length === 0) {
+      document.title = originalTitleRef.current;
+      return;
+    }
+    let flip = false;
+    const timer = setInterval(() => {
+      flip = !flip;
+      document.title = flip ? "🔔 Pedido novo" : originalTitleRef.current;
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      document.title = originalTitleRef.current;
+    };
+  }, [unseenAlerts.length]);
+
+  // Atualização automática leve: pedidos e bolos a cada 10s, sem recarregar.
+  useEffect(() => {
+    if (!loggedIn) return;
+    const timer = setInterval(() => {
+      void loadOrders(true);
+      void loadCakeRequests(true);
+    }, 10000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn]);
+
+
 
 
   useEffect(() => {
@@ -504,9 +635,9 @@ export default function Admin() {
 
 
 
-  async function loadOrders() {
+  async function loadOrders(silent = false) {
 
-    setLoadingOrders(true);
+    if (!silent) setLoadingOrders(true);
 
 
 
@@ -530,7 +661,7 @@ export default function Admin() {
 
       console.error(error);
 
-      setError("Não foi possível carregar os pedidos.");
+      if (!silent) setError("Não foi possível carregar os pedidos.");
 
     } else {
 
@@ -546,8 +677,8 @@ export default function Admin() {
 
 
 
-  async function loadCakeRequests() {
-    setLoadingCakeRequests(true);
+  async function loadCakeRequests(silent = false) {
+    if (!silent) setLoadingCakeRequests(true);
 
     const { data, error } = await supabase
       .from("cake_requests")
@@ -556,7 +687,7 @@ export default function Admin() {
 
     if (error) {
       console.error(error);
-      setError("Não foi possível carregar as solicitações de bolos.");
+      if (!silent) setError("Não foi possível carregar as solicitações de bolos.");
     } else {
       setCakeRequests((data || []) as CakeRequest[]);
     }
@@ -2175,6 +2306,26 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
               <button
+                onClick={toggleSound}
+                className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  soundEnabled
+                    ? "bg-green-600 text-white hover:bg-green-700"
+                    : "bg-[#f97316] text-white hover:opacity-90"
+                }`}
+              >
+                {soundEnabled ? "🔔 Som ligado" : "🔕 Ativar som"}
+              </button>
+
+              {unseenAlerts.length > 0 && !alertsSilenced && (
+                <button
+                  onClick={() => setAlertsSilenced(true)}
+                  className="rounded-xl bg-red-500 px-3 py-2 text-xs font-bold text-white hover:bg-red-600 transition animate-pulse"
+                >
+                  🔔 {unseenAlerts.length} novo(s) — silenciar
+                </button>
+              )}
+
+              <button
 
                 onClick={handleLogout}
 
@@ -2567,7 +2718,7 @@ async function deleteCakeRequest(request: CakeRequest) {
         </div>
 
         <button
-          onClick={loadCakeRequests}
+          onClick={() => loadCakeRequests()}
           disabled={loadingCakeRequests}
           className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
@@ -2598,8 +2749,16 @@ async function deleteCakeRequest(request: CakeRequest) {
         {cakeRequests.map((request) => (
           <div
             key={request.id}
-            className="rounded-3xl border border-[#f1e4df] bg-white p-4 sm:p-6 shadow-sm"
+            onClick={() => markAlertSeen(`cake:${request.id}`)}
+            className={
+              unseenAlerts.includes(`cake:${request.id}`)
+                ? "rounded-3xl border-2 border-[#f97316] bg-orange-50 p-4 sm:p-6 shadow-md animate-pulse"
+                : "rounded-3xl border border-[#f1e4df] bg-white p-4 sm:p-6 shadow-sm"
+            }
           >
+            {unseenAlerts.includes(`cake:${request.id}`) && (
+              <p className="mb-2 text-sm font-bold text-[#ea580c]">🔔 Bolo novo!</p>
+            )}
             <div className="flex flex-col lg:flex-row gap-5">
               
               <div className="flex-1 min-w-0">
@@ -2889,7 +3048,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                   <button
 
-                    onClick={loadOrders}
+                    onClick={() => loadOrders()}
 
                     disabled={loadingOrders}
 
@@ -3091,9 +3250,21 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       key={order.id}
 
-                      className="rounded-2xl border border-gray-100 bg-white p-4 sm:p-5 shadow-sm"
+                      onClick={() => markAlertSeen(`order:${order.id}`)}
+
+                      className={
+                        unseenAlerts.includes(`order:${order.id}`)
+                          ? "rounded-2xl border-2 border-[#f97316] bg-orange-50 p-4 sm:p-5 shadow-md animate-pulse"
+                          : "rounded-2xl border border-gray-100 bg-white p-4 sm:p-5 shadow-sm"
+                      }
 
                     >
+
+                      {unseenAlerts.includes(`order:${order.id}`) && (
+                        <p className="mb-2 text-sm font-bold text-[#ea580c]">
+                          🔔 {order.status === "paid" ? "Pedido pago!" : "Pedido novo!"}
+                        </p>
+                      )}
 
                       {/* TOPO DO PEDIDO */}
 

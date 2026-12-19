@@ -1011,7 +1011,6 @@ type CardFormData = {
   issuerId?: string;
   identificationType?: string;
   identificationNumber?: string;
-  cardholderEmail?: string;
 };
 
 type MercadoPagoCardForm = {
@@ -1079,7 +1078,9 @@ async function requestCardPayment(
         payment_type: paymentType,
         // Sem parcelamento: cartão sempre à vista.
         installments: 1,
-        payer_email: data.cardholderEmail,
+        // Sem campo de e-mail na tela: o Mercado Pago exige e-mail do
+        // pagador, então vai um interno gerado por pedido.
+        payer_email: `pedido-${orderId}@maximomenu.com.br`,
         identification_type: data.identificationType || "CPF",
         identification_number: data.identificationNumber,
       },
@@ -2099,9 +2100,10 @@ Aguardo a confirmação da disponibilidade${
               id: "form-checkout__identificationNumber",
               placeholder: "CPF do titular",
             },
+            // Nó oculto exigido pelo CardForm; e-mail interno, sem
+            // campo visível para a cliente.
             cardholderEmail: {
               id: "form-checkout__cardholderEmail",
-              placeholder: "Seu e-mail",
             },
           },
           callbacks: {
@@ -2136,10 +2138,6 @@ Aguardo a confirmação da disponibilidade${
     if (!items.length) return false;
     if (!fields.name.trim()) {
       document.getElementById("customer-name")?.focus();
-      return false;
-    }
-    if (!isValidEmail(fields.email)) {
-      document.getElementById("form-checkout__cardholderEmail")?.focus();
       return false;
     }
     if (
@@ -2199,7 +2197,7 @@ Aguardo a confirmação da disponibilidade${
       const result = await requestCardPayment(
         orderId,
         paymentMethod === "debit_card" ? "debit_card" : "credit_card",
-        { ...data, cardholderEmail: fields.email.trim() }
+        data
       );
 
       if (result.status === "approved") {
@@ -2268,7 +2266,9 @@ Aguardo a confirmação da disponibilidade${
   const payCardOrderWithPix = async () => {
     const orderId = cardResult?.orderId || cardOrderRef.current?.id;
     if (!orderId) return;
-    const payerEmail = fields.email.trim();
+    // Mesmo e-mail interno do cartão: sem pedir e-mail à cliente.
+    const payerEmail =
+      fields.email.trim() || `pedido-${orderId}@maximomenu.com.br`;
     setCardResult(null);
     setPaymentMethod("pix");
     savePendingOrder(orderId, {
@@ -3041,6 +3041,22 @@ Aguardo a confirmação da disponibilidade${
                     loja. O número do cartão não passa pelo nosso sistema.
                   </p>
 
+                  <label className="mt-3 block">
+                    <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                      Seu nome
+                    </span>
+                    <input
+                      id="customer-name"
+                      className="input w-full"
+                      placeholder="Nome *"
+                      autoComplete="name"
+                      value={fields.name}
+                      onChange={(e) =>
+                        updateField("name", e.target.value)
+                      }
+                    />
+                  </label>
+
                   {cardConfigError ? (
                     <div className="mt-3 rounded-2xl border border-red-100 bg-red-50 p-4">
                       <p className="text-xs font-bold leading-relaxed text-red-700">
@@ -3123,21 +3139,14 @@ Aguardo a confirmação da disponibilidade${
                         />
                       </label>
 
-                      <label className="col-span-2 block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
-                          Seu e-mail
-                        </span>
-                        <input
-                          id="form-checkout__cardholderEmail"
-                          type="email"
-                          className="input w-full"
-                          autoComplete="email"
-                          value={fields.email}
-                          onChange={(e) =>
-                            updateField("email", e.target.value)
-                          }
-                        />
-                      </label>
+                      {/* Sem campo de e-mail: nó oculto do CardForm com
+                          e-mail interno; o cobro usa pedido-<id>@... */}
+                      <input
+                        id="form-checkout__cardholderEmail"
+                        type="hidden"
+                        value="pedido@maximomenu.com.br"
+                        readOnly
+                      />
 
                       {/* Sem parcelamento: nó oculto exigido pelo CardForm. */}
                       <select
@@ -3158,6 +3167,7 @@ Aguardo a confirmação da disponibilidade${
                 </section>
               )}
 
+              {(!cardCheckoutActive || method === "delivery") && (
               <section className="mt-7">
                 <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
                   {method === "delivery"
@@ -3166,15 +3176,17 @@ Aguardo a confirmação da disponibilidade${
                 </h3>
 
                 <div className="mt-3 grid grid-cols-2 gap-3">
-                  <input
-                    id="customer-name"
-                    className="input col-span-2"
-                    placeholder="Nome *"
-                    value={fields.name}
-                    onChange={(e) =>
-                      updateField("name", e.target.value)
-                    }
-                  />
+                  {!cardCheckoutActive && (
+                    <input
+                      id="customer-name"
+                      className="input col-span-2"
+                      placeholder="Nome *"
+                      value={fields.name}
+                      onChange={(e) =>
+                        updateField("name", e.target.value)
+                      }
+                    />
+                  )}
 
                   {paymentMethod === "pix" && pixDinamicoAtivo && (
                     <input
@@ -3267,6 +3279,7 @@ Aguardo a confirmação da disponibilidade${
                   </div>
                 )}
               </section>
+              )}
 
               {!storeOpen && (
                 <section className="mt-7 rounded-[20px] border border-red-100 bg-red-50 p-5">

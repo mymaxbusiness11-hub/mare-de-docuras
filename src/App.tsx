@@ -1009,7 +1009,6 @@ type CardFormData = {
   token?: string;
   paymentMethodId?: string;
   issuerId?: string;
-  installments?: number | string;
   identificationType?: string;
   identificationNumber?: string;
   cardholderEmail?: string;
@@ -1078,10 +1077,8 @@ async function requestCardPayment(
         token: data.token,
         payment_method_id: data.paymentMethodId,
         payment_type: paymentType,
-        installments:
-          paymentType === "debit_card"
-            ? 1
-            : Number(data.installments || 1),
+        // Sem parcelamento: cartão sempre à vista.
+        installments: 1,
         payer_email: data.cardholderEmail,
         identification_type: data.identificationType || "CPF",
         identification_number: data.identificationNumber,
@@ -1119,7 +1116,7 @@ function cardRejectionMessage(statusDetail: string): string {
     cc_rejected_high_risk:
       "O banco recusou por segurança. Tente outro cartão ou pague com Pix.",
     cc_rejected_invalid_installments:
-      "Parcelamento não aceito neste cartão. Tente em 1x ou pague com Pix.",
+      "Pagamento à vista não aceito neste cartão. Tente outro cartão ou pague com Pix.",
     cc_rejected_max_attempts:
       "Muitas tentativas neste cartão. Aguarde um pouco ou pague com Pix.",
     cc_rejected_other_reason:
@@ -2060,7 +2057,7 @@ Aguardo a confirmação da disponibilidade${
   }, [cardCheckoutActive, cardPublicKey]);
 
   // Monta o CardForm (campos seguros do Mercado Pago). Remonta se o total
-  // mudar, para as parcelas acompanharem o valor.
+  // mudar, para o valor cobrado acompanhar o pedido.
   useEffect(() => {
     if (!cardCheckoutActive || !cardPublicKey) return;
     let cancelled = false;
@@ -3142,25 +3139,13 @@ Aguardo a confirmação da disponibilidade${
                         />
                       </label>
 
-                      {paymentMethod === "credit_card" && (
-                        <label className="col-span-2 block">
-                          <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
-                            Parcelas
-                          </span>
-                          <select
-                            id="form-checkout__installments"
-                            className="input w-full"
-                          />
-                        </label>
-                      )}
-                      {paymentMethod === "debit_card" && (
-                        <select
-                          id="form-checkout__installments"
-                          className="hidden"
-                          aria-hidden="true"
-                          tabIndex={-1}
-                        />
-                      )}
+                      {/* Sem parcelamento: nó oculto exigido pelo CardForm. */}
+                      <select
+                        id="form-checkout__installments"
+                        className="hidden"
+                        aria-hidden="true"
+                        tabIndex={-1}
+                      />
 
                       <select
                         id="form-checkout__issuer"

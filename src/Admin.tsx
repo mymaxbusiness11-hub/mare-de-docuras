@@ -375,6 +375,10 @@ export default function Admin() {
 
   const [loadingStoreStatus, setLoadingStoreStatus] = useState(false);
 
+  const [connectingMercadoPago, setConnectingMercadoPago] = useState(false);
+
+  const [mercadoPagoError, setMercadoPagoError] = useState("");
+
 
 
   useEffect(() => {
@@ -718,6 +722,96 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
     setLoadingStoreStatus(false);
+
+  }
+
+
+
+  async function connectMercadoPago() {
+
+    setConnectingMercadoPago(true);
+
+    setMercadoPagoError("");
+
+
+
+    try {
+
+      const { data: sessionData } = await supabase.auth.getSession();
+
+      const accessToken = sessionData.session?.access_token;
+
+
+
+      if (!accessToken) {
+
+        setMercadoPagoError("Sua sessão expirou. Saia e entre de novo no painel para conectar.");
+
+        setConnectingMercadoPago(false);
+
+        return;
+
+      }
+
+
+
+      const response = await fetch(
+
+        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/mercadopago-oauth-start`,
+
+        {
+
+          method: "POST",
+
+          headers: {
+
+            Authorization: `Bearer ${accessToken}`,
+
+            "Content-Type": "application/json",
+
+          },
+
+          body: JSON.stringify({}),
+
+        }
+
+      );
+
+
+
+      const data = await response.json().catch(() => null);
+
+
+
+      if (!response.ok || !data?.authorization_url) {
+
+        setMercadoPagoError(
+
+          response.status === 403
+
+            ? "Este usuário não tem permissão para conectar pagamentos. Entre com o e-mail admin da loja."
+
+            : "Não foi possível iniciar a conexão com o Mercado Pago. Tente de novo em alguns instantes."
+
+        );
+
+        setConnectingMercadoPago(false);
+
+        return;
+
+      }
+
+
+
+      window.location.href = data.authorization_url;
+
+    } catch {
+
+      setMercadoPagoError("Não foi possível falar com o servidor. Confira a internet e tente de novo.");
+
+      setConnectingMercadoPago(false);
+
+    }
 
   }
 
@@ -3376,11 +3470,47 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                 </div>
 
+                <div className="rounded-2xl border border-gray-100 bg-white p-5">
+
+                  <p className="text-xs font-bold uppercase tracking-wide text-[#e58b9c]">Pagamentos online</p>
+
+                  <h3 className="font-bold text-gray-800 mt-1">Conta Mercado Pago da loja</h3>
+
+                  <p className="text-sm text-gray-500 mt-1">
+
+                    Conecte a conta Mercado Pago da loja para receber os pagamentos direto nela, sem passar por terceiros. Você autoriza no site do Mercado Pago, sem compartilhar sua senha, e pode revogar a autorização quando quiser. Conectar é o primeiro passo: o pagamento automático no cardápio é ligado depois da conexão confirmada.
+
+                  </p>
+
+                  {mercadoPagoError && (
+
+                    <p className="text-sm font-semibold text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 mt-4">{mercadoPagoError}</p>
+
+                  )}
+
+                  <button
+
+                    onClick={connectMercadoPago}
+
+                    disabled={connectingMercadoPago}
+
+                    className="rounded-xl px-5 py-3 text-sm font-bold text-white bg-[#009ee3] hover:bg-[#0088c7] transition disabled:opacity-50 mt-4"
+
+                  >
+
+                    {connectingMercadoPago ? "Abrindo o Mercado Pago..." : "Conectar minha conta Mercado Pago"}
+
+                  </button>
+
+                </div>
+
+
+
                 <div className="rounded-2xl border border-yellow-100 bg-yellow-50 p-5">
 
                   <p className="font-semibold text-yellow-800">🚧 Próximas configurações</p>
 
-                  <p className="text-sm text-yellow-700 mt-1">Taxa de entrega, formas de pagamento e outras opções serão adicionadas futuramente. Promoções já estão disponíveis no cadastro dos produtos.</p>
+                  <p className="text-sm text-yellow-700 mt-1">Taxa de entrega e outras opções serão adicionadas futuramente. Promoções já estão disponíveis no cadastro dos produtos.</p>
 
                 </div>
 

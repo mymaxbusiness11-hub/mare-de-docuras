@@ -10,15 +10,9 @@
   "theme_color": "#e58b9c",
   "icons": [
     {
-      "src": "/icons/logo-empresa.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/logo-empresa.png",
-      "sizes": "512x512",
-      "type": "image/png",
+      "src": "/icons/logo-empresa.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
       "purpose": "any"
     }
   ]

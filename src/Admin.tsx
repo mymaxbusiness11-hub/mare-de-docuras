@@ -580,6 +580,18 @@ export default function Admin() {
 
   useEffect(() => {
 
+    const abaParam = new URLSearchParams(window.location.search).get("aba");
+
+    if (abaParam === "pedidos") {
+
+      setSection("orders");
+
+      setOrderFilter("new");
+
+      window.history.replaceState(null, "", window.location.pathname);
+
+    }
+
     const mpResult = new URLSearchParams(window.location.search).get("mp");
 
     if (mpResult === "conectado" || mpResult === "erro") {

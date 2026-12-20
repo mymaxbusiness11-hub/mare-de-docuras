@@ -21,24 +21,25 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body: data.body || "Toque para abrir o painel e ver o pedido.",
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      icon: "/icons/logo-empresa.png",
+      badge: "/icons/logo-empresa.png",
       tag: data.tag || "pedido-novo",
       renotify: true,
-      data: { url: data.url || "/admin" },
+      data: { url: data.url || "/admin?aba=pedidos" },
     }),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || "/admin";
+  const url = (event.notification.data && event.notification.data.url) || "/admin?aba=pedidos";
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((clients) => {
         for (const client of clients) {
           if (new URL(client.url).pathname.startsWith("/admin")) {
+            if ("navigate" in client) client.navigate(url);
             return client.focus();
           }
         }

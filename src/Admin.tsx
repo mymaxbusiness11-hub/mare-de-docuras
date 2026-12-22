@@ -1,6 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { supabase } from "./lib/supabase";
+import type { StoreInfo } from "./Intermediario";
+// Gestão (gráficos/calendário) carrega sob demanda: não pesa a abertura.
+const Intermediario = lazy(() => import("./Intermediario"));
+import { StorageImage, StorageFileButton } from "./StorageImage";
+import Premium from "./Premium";
+import PlanCelebration from "./PlanCelebration";
+import { BasicoPanel, IntermediarioPanel, PremiumPanel, type PanelSection, type GestaoTab } from "./panels";
+import { OrdersPipeline, ProductsPrevia, CakesPrevia, PreviaHeader } from "./LojaPrevia";
+import Configuracoes from "./Configuracoes";
+import { Toaster, toast } from "sonner";
+import { StoreStatusSelector } from "./components/componentes15";
+import Comanda, { type ComandaOrder } from "./Comanda";
 import {
   currentPushState,
   disablePush,
@@ -12,7 +24,7 @@ import {
 
 
 
-type Section = "products" | "orders" | "cakes" | "settings";
+type Section = "products" | "orders" | "cakes" | "settings" | "gestao" | "crescimento";
 
 type OrderFilter = "new" | "production" | "ready" | "history";
 
@@ -129,7 +141,17 @@ type Order = {
 
   payment_status?: string | null;
 
+  receipt_path?: string | null;
+
   address: string | null;
+
+  discount_amount?: number | null;
+
+  delivery_fee?: number | null;
+
+  scheduled_for?: string | null;
+
+  notes?: string | null;
 
   order_items: OrderItem[];
 
@@ -197,7 +219,7 @@ function statusStyle(status: string) {
 
     case "production":
 
-      return "bg-orange-50 text-orange-700";
+      return "bg-[var(--loja-soft)] text-gray-700";
 
     case "ready":
 
@@ -317,6 +339,46 @@ export default function Admin() {
 
 
   const [section, setSection] = useState<Section>("products");
+  const [gestaoTab, setGestaoTab] = useState<GestaoTab>("dashboard");
+  const [storeInfo, setStoreInfo] = useState<StoreInfo | null>(null);
+  const [storeLoadError, setStoreLoadError] = useState("");
+  const storeIdRef = useRef<string | null>(null);
+  const isIntermediario = storeInfo?.plan === "intermediario" || storeInfo?.plan === "premium";
+  const isPremium = storeInfo?.plan === "premium";
+  // Painel separado por plano: shell/navegação próprios, roupa da loja.
+  const Panel = isPremium ? PremiumPanel : isIntermediario ? IntermediarioPanel : BasicoPanel;
+  // Plano é a chave: Básico nunca vê Gestão/Crescimento; Intermediário nunca vê Crescimento.
+  useEffect(() => {
+    if (storeInfo && ((section === "gestao" && !isIntermediario) || (section === "crescimento" && !isPremium))) setSection("products");
+  }, [storeInfo, section, isIntermediario, isPremium]);
+  async function loadStoreInfo(): Promise<boolean> { const { data: u } = await supabase.auth.getUser(); if (!u.user) { setStoreLoadError("Sessão não encontrada. Entre de novo."); return false; } const { data } = await supabase.from("store_members").select("store_id, stores(id,name,slug,plan,care_active)").eq("user_id", u.user.id).order("created_at", { ascending: true }).limit(1).maybeSingle(); const st: any = (data as any)?.stores; if (st) { storeIdRef.current = st.id;
+      // Identidade da loja idêntica nos três planos: logo/cores/fonte vêm da loja.
+      const { data: cfg } = await supabase.from("store_settings").select("is_open,logo_url,primary_color,secondary_color,background_color,font_family").eq("store_id", st.id).maybeSingle();
+      // Interruptores da comanda em consulta separada: se alguma coluna ainda
+      // não existir em algum ambiente, a identidade da loja não quebra junto.
+      const { data: printCfg, error: printErr } = await supabase.from("store_settings")
+        .select("auto_print_comanda,print_on_receive,print_second_copy").eq("store_id", st.id).maybeSingle();
+      if (printErr) {
+        const { data: soAuto } = await supabase.from("store_settings").select("auto_print_comanda").eq("store_id", st.id).maybeSingle();
+        setAutoPrintComanda(Boolean((soAuto as any)?.auto_print_comanda));
+      } else {
+        setAutoPrintComanda(Boolean((printCfg as any)?.auto_print_comanda));
+        setPrintOnReceive(Boolean((printCfg as any)?.print_on_receive));
+        setPrintSecondCopy(Boolean((printCfg as any)?.print_second_copy));
+      }
+      setStoreOpen(Boolean(cfg?.is_open)); const identity = { logo_url: cfg?.logo_url ?? null, primary_color: cfg?.primary_color ?? "#E85E69", secondary_color: cfg?.secondary_color ?? "#079FA6", background_color: cfg?.background_color ?? "#FFF9F2", font_family: cfg?.font_family ?? "DM Sans" };
+      const root = document.documentElement.style;
+      root.setProperty("--loja-primary", identity.primary_color);
+      root.setProperty("--loja-secondary", identity.secondary_color);
+      root.setProperty("--loja-bg", identity.background_color);
+      root.setProperty("--loja-soft", `color-mix(in srgb, ${identity.primary_color} 10%, white)`);
+      root.setProperty("--loja-border", `color-mix(in srgb, ${identity.primary_color} 28%, white)`);
+      root.setProperty("--loja-font", `"${identity.font_family}", sans-serif`);
+      if (cfg) setStoreOpen(Boolean((cfg as any).is_open)); setStoreInfo({ ...st, ...identity });
+      setStoreLoadError("");
+      setSection((prev) => prev === "products" ? (st.plan === "premium" ? "crescimento" : st.plan === "intermediario" ? "gestao" : "products") : prev); void loadProducts(); void loadOrders(true); void loadCakeRequests(true); return true; }
+    setStoreLoadError("Não consegui carregar a sua loja. Confira a internet e tente de novo.");
+    return false; }
 
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("new");
   const [orderSearch, setOrderSearch] = useState("");
@@ -373,6 +435,27 @@ export default function Admin() {
 
     useState<number | null>(null);
 
+  // Comanda 58mm pelo navegador: pedido montado p/ imprimir + interruptor
+  // de impressão automática ao aceitar (Configurações > store_settings).
+  const [comandaOrder, setComandaOrder] = useState<ComandaOrder | null>(null);
+  const [autoPrintComanda, setAutoPrintComanda] = useState(false);
+  // Conferência prévia: imprimir ao receber + segunda via (store_settings,
+  // interruptores na aba Imprimir comanda; valem na hora via evento).
+  const [printOnReceive, setPrintOnReceive] = useState(false);
+  const [printSecondCopy, setPrintSecondCopy] = useState(false);
+  const printOnReceiveRef = useRef(false);
+  useEffect(() => { printOnReceiveRef.current = printOnReceive; }, [printOnReceive]);
+  useEffect(() => {
+    const h = (e: Event) => {
+      const patch = (e as CustomEvent).detail ?? {};
+      if ("print_on_receive" in patch) setPrintOnReceive(Boolean(patch.print_on_receive));
+      if ("print_second_copy" in patch) setPrintSecondCopy(Boolean(patch.print_second_copy));
+      if ("auto_print_comanda" in patch) setAutoPrintComanda(Boolean(patch.auto_print_comanda));
+    };
+    window.addEventListener("comanda-settings", h);
+    return () => window.removeEventListener("comanda-settings", h);
+  }, []);
+
 
 
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -393,6 +476,8 @@ export default function Admin() {
   const [pushState, setPushState] = useState<PushState>("off");
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState("");
+  const [pushTestMsg, setPushTestMsg] = useState("");
+  const [soundTestMsg, setSoundTestMsg] = useState("");
 
   useEffect(() => {
     if (loggedIn) void currentPushState().then(setPushState);
@@ -403,10 +488,11 @@ export default function Admin() {
     setPushError("");
     try {
       if (pushState === "on") {
-        await disablePush();
+        await disablePush(storeInfo?.id);
         setPushState("off");
       } else {
-        await enablePush();
+        if (!storeInfo?.id) throw new Error("sem-loja");
+        await enablePush(storeInfo.id);
         setPushState("on");
       }
     } catch (err) {
@@ -476,6 +562,46 @@ export default function Admin() {
     }
   }
 
+  // Testar som: toca o sino de pedido novo agora, mesmo com o som desligado
+  // (é pra conferir volume/aparelho antes de precisar dele).
+  function testSound() {
+    playBell();
+    setSoundTestMsg(soundEnabled
+      ? "🔔 Tocou aí? É esse o som do pedido novo, com o painel aberto."
+      : "🔔 Tocou aí? Pra apitar sozinho no pedido novo, ative o som aqui do lado.");
+  }
+
+  // Testar push: notificação de verdade neste aparelho, pelo mesmo service
+  // worker dos avisos. Sem aviso ativo, explica em vez de fingir que testou.
+  async function testPush() {
+    setPushTestMsg(""); setPushError("");
+    if (pushState === "unsupported") {
+      setPushTestMsg(isIos() && !isInstalledApp()
+        ? "No iPhone, instale o painel na tela inicial primeiro — aí dá pra ativar e testar os avisos."
+        : "Este navegador não suporta avisos push, então não tem o que testar aqui.");
+      return;
+    }
+    if (pushState === "denied") {
+      setPushTestMsg("As notificações estão bloqueadas neste aparelho. Libere nas configurações do navegador e volte pra testar.");
+      return;
+    }
+    if (pushState !== "on") {
+      setPushTestMsg("Ative os avisos neste celular primeiro — aí o teste chega de verdade.");
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(`🔔 Teste de aviso — ${storeInfo?.name ?? "sua loja"}`, {
+        body: "É assim que o aviso de pedido novo chega neste aparelho.",
+        icon: storeInfo?.logo_url || "/icons/icon-192.png",
+        tag: "teste-push",
+      });
+      setPushTestMsg("✅ Teste enviado pra este aparelho. Chegou a notificação aí?");
+    } catch {
+      setPushTestMsg("Não consegui mostrar a notificação de teste neste aparelho. Confira se os avisos seguem ativados e tente de novo.");
+    }
+  }
+
   function markAlertSeen(key: string) {
     setUnseenAlerts((current) => current.filter((item) => item !== key));
   }
@@ -489,6 +615,7 @@ export default function Admin() {
       return;
     }
     const fresh: string[] = [];
+    const recemChegados: Order[] = [];
     for (const order of orders) {
       const before = knownOrdersRef.current.get(order.id);
       if (
@@ -497,6 +624,7 @@ export default function Admin() {
         new Date(order.created_at).getTime() > panelOpenedAtRef.current
       ) {
         fresh.push(`order:${order.id}`);
+        recemChegados.push(order);
       } else if (before !== undefined && before !== "paid" && order.status === "paid") {
         fresh.push(`order:${order.id}`);
       }
@@ -506,7 +634,13 @@ export default function Admin() {
       setAlertsSilenced(false);
       setSoundUntil(Date.now() + 5 * 60 * 1000);
       setUnseenAlerts((prev) => [...new Set([...prev, ...fresh])]);
+      // Imprimir ao receber (interruptor da aba Comanda): pedido novo entra,
+      // a janela de impressão abre sozinha neste aparelho com o painel aberto.
+      if (printOnReceiveRef.current && recemChegados.length > 0) {
+        imprimirPedido(recemChegados[0]);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, loadingOrders]);
 
   useEffect(() => {
@@ -598,6 +732,12 @@ export default function Admin() {
 
       setMercadoPagoNotice(mpResult);
 
+      if (new URLSearchParams(window.location.search).get("mp_motivo") === "sem_credencial") {
+
+        setMercadoPagoError("A credencial do Mercado Pago ainda não foi configurada neste ambiente de teste. Nada foi conectado agora.");
+
+      }
+
       setSection("settings");
 
       window.history.replaceState(null, "", window.location.pathname);
@@ -616,16 +756,12 @@ export default function Admin() {
 
       setLoggedIn(!!session);
 
-
-
       if (session) {
-
-        loadProducts();
-
-        loadOrders();
-
-        loadStoreStatus();
-
+        void loadStoreInfo();
+      } else {
+        setStoreInfo(null);
+        setSection("products");
+        setGestaoTab("dashboard");
       }
 
     });
@@ -654,20 +790,11 @@ export default function Admin() {
 
     setLoggedIn(!!session);
 
-    setCheckingSession(false);
-
-
-
     if (session) {
-
-      await Promise.all([
-        loadProducts(),
-        loadOrders(),
-        loadCakeRequests(),
-        loadStoreStatus(),
-      ]);
-
+      await loadStoreInfo();
     }
+
+    setCheckingSession(false);
 
   }
 
@@ -681,13 +808,9 @@ export default function Admin() {
 
 
 
-    const { data, error } = await supabase
-
-      .from("products")
-
-      .select("*")
-
-      .order("sort_order", { ascending: true });
+    let query = supabase.from("products").select("*");
+    if (storeIdRef.current) query = query.eq("store_id", storeIdRef.current);
+    const { data, error } = await query.order("sort_order", { ascending: true });
 
 
 
@@ -717,19 +840,9 @@ export default function Admin() {
 
 
 
-    const { data, error } = await supabase
-
-      .from("orders")
-
-      .select(`
-
-        *,
-
-        order_items (*)
-
-      `)
-
-      .order("created_at", { ascending: false });
+    let query = supabase.from("orders").select("*, order_items (*)");
+    if (storeIdRef.current) query = query.eq("store_id", storeIdRef.current);
+    const { data, error } = await query.order("created_at", { ascending: false });
 
 
 
@@ -756,10 +869,9 @@ export default function Admin() {
   async function loadCakeRequests(silent = false) {
     if (!silent) setLoadingCakeRequests(true);
 
-    const { data, error } = await supabase
-      .from("cake_requests")
-      .select("*")
-      .order("created_at", { ascending: false });
+    let query = supabase.from("cake_requests").select("*");
+    if (storeIdRef.current) query = query.eq("store_id", storeIdRef.current);
+    const { data, error } = await query.order("created_at", { ascending: false });
 
     if (error) {
       console.error(error);
@@ -826,12 +938,12 @@ async function deleteCakeRequest(request: CakeRequest) {
     const indice =
       request.reference_image_url.indexOf(marcador);
 
-    if (indice !== -1) {
-      const caminho = decodeURIComponent(
-        request.reference_image_url.substring(
-          indice + marcador.length
-        )
-      );
+    // Banco novo guarda o caminho ({store_id}/requests/...); antigo, a URL.
+    const caminho = indice !== -1
+      ? decodeURIComponent(request.reference_image_url.substring(indice + marcador.length))
+      : /^https?:\/\//.test(request.reference_image_url) ? null : request.reference_image_url;
+
+    if (caminho) {
 
       const { error: storageError } =
         await supabase.storage
@@ -876,17 +988,15 @@ async function deleteCakeRequest(request: CakeRequest) {
   );
 }
 
-  async function loadStoreStatus() {
-
+  async function loadStoreStatus(storeId?: string) {
+    const sid = storeId ?? storeInfo?.id;
+    if (!sid) return;
     const { data, error } = await supabase
-
       .from("store_settings")
-
       .select("is_open")
+      .eq("store_id", sid)
 
-      .eq("id", 1)
-
-      .single();
+      .maybeSingle();
 
 
 
@@ -908,13 +1018,13 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-  async function toggleStoreStatus() {
+  async function toggleStoreStatus(target?: boolean) {
 
     setLoadingStoreStatus(true);
 
     setError("");
 
-    const nextStatus = !storeOpen;
+    const nextStatus = target ?? !storeOpen;
 
 
 
@@ -924,20 +1034,14 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       .update({ is_open: nextStatus, updated_at: new Date().toISOString() })
 
-      .eq("id", 1);
-
-
-
+      .eq("store_id", storeInfo?.id ?? "");
     if (error) {
-
       console.error(error);
-
       setError("Não foi possível alterar o status da loja.");
-
+      toast.error("Não foi possível alterar o status da loja.");
     } else {
-
       setStoreOpen(nextStatus);
-
+      toast.success(nextStatus ? "🟢 Loja aberta — pedidos liberados." : "🔴 Loja fechada — novos pedidos bloqueados.");
     }
 
 
@@ -992,7 +1096,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
           },
 
-          body: JSON.stringify({}),
+          body: JSON.stringify({ store_id: storeInfo?.id ?? null }),
 
         }
 
@@ -1008,11 +1112,15 @@ async function deleteCakeRequest(request: CakeRequest) {
 
         setMercadoPagoError(
 
-          response.status === 403
+          response.status === 503
 
-            ? "Este usuário não tem permissão para conectar pagamentos. Entre com o e-mail admin da loja."
+            ? "A credencial do Mercado Pago ainda não foi configurada neste ambiente de teste. A conexão fica pronta para ligar assim que ela entrar — nada foi conectado agora."
 
-            : "Não foi possível iniciar a conexão com o Mercado Pago. Tente de novo em alguns instantes."
+            : response.status === 403
+
+              ? "Só a dona ou admin desta loja conecta o Mercado Pago. Entre com o usuário dono da loja."
+
+              : "Não foi possível iniciar a conexão com o Mercado Pago. Tente de novo em alguns instantes."
 
         );
 
@@ -1088,9 +1196,16 @@ async function deleteCakeRequest(request: CakeRequest) {
 
     setLoggedIn(false);
 
+    setStoreInfo(null);
+    setStoreLoadError("");
+    setSection("products");
+    setGestaoTab("dashboard");
+    storeIdRef.current = null;
+
     setProducts([]);
 
     setOrders([]);
+    setCakeRequests([]);
 
     setEmail("");
 
@@ -1135,6 +1250,7 @@ async function deleteCakeRequest(request: CakeRequest) {
         .from("products")
 
         .insert({
+          store_id: storeIdRef.current,
 
           name: editingProduct.name,
 
@@ -1348,6 +1464,12 @@ async function deleteCakeRequest(request: CakeRequest) {
   }
 
 
+
+  async function toggleSoldOut(product: Product) {
+    const { error } = await supabase.from("products").update({ sold_out: !product.sold_out }).eq("id", product.id);
+    if (error) { setError("Não foi possível atualizar o produto."); return; }
+    setProducts((c) => c.map((x) => x.id === product.id ? { ...x, sold_out: !x.sold_out } : x));
+  }
 
   async function openEdit(product: Product) {
 
@@ -1606,7 +1728,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       const uniqueId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-      const filePath = `products/${uniqueId}.jpg`;
+      const filePath = `${storeInfo?.id}/products/${uniqueId}.jpg`;
 
 
 
@@ -1956,13 +2078,9 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-    const { error } = await supabase
-
-      .from("orders")
-
-      .update({ status })
-
-      .eq("id", order.id);
+    let query = supabase.from("orders").update({ status }).eq("id", order.id);
+    if (storeInfo?.id) query = query.eq("store_id", storeInfo.id);
+    const { error } = await query;
 
 
 
@@ -1972,7 +2090,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       setError("Não foi possível atualizar o pedido.");
 
-      return;
+      return false;
 
     }
 
@@ -1992,6 +2110,16 @@ async function deleteCakeRequest(request: CakeRequest) {
 
     );
 
+    // Impressão automática opcional: aceitou (novo/pago -> em preparo) e o
+    // interruptor está ligado, a comanda sai pelo navegador na hora.
+    if (
+      autoPrintComanda &&
+      status === "production" &&
+      (order.status === "new" || order.status === "paid")
+    ) {
+      imprimirPedido({ ...order, status });
+    }
+    return true;
   }
 
 
@@ -2076,27 +2204,45 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
+  // Comanda 58mm pelo navegador: monta o papel oculto (Comanda.tsx) e abre
+  // a janela de impressão — a loja escolhe a impressora de balcão 58mm
+  // (USB/rede no PC ou instalada no Android). Sem app externo: o antigo
+  // mareprint:// saiu porque não havia interruptor pra ele; navegador é o
+  // padrão. No iPhone não há promessa de Bluetooth: imprimir pelo
+  // PC/Android ou impressora de rede.
+  function imprimirPedido(order: ComandaOrder) {
+    setPrintingOrderId(order.id);
+    setComandaOrder(order);
+    document.body.classList.add("comanda-imprimindo");
+    // Espera o papel montar no DOM antes de abrir a janela de impressão.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.print();
+        setTimeout(() => setPrintingOrderId(null), 1500);
+      });
+    });
+  }
+
   function printOrder(orderId: number) {
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) {
+      setError("Pedido não encontrado para imprimir. Atualize a lista e tente de novo.");
+      return;
+    }
+    imprimirPedido(order);
+  }
 
-  setPrintingOrderId(orderId);
-
-
-
-  const url = `mareprint://print?order_id=${orderId}`;
-
-
-
-  window.location.href = url;
-
-
-
-  setTimeout(() => {
-
-    setPrintingOrderId(null);
-
-  }, 2000);
-
-}
+  // Depois de imprimir (ou cancelar a janela), desmonta o papel pra um
+  // Ctrl+P comum voltar a imprimir a página normal.
+  useEffect(() => {
+    const done = () => {
+      document.body.classList.remove("comanda-imprimindo");
+      setComandaOrder(null);
+      setPrintingOrderId(null);
+    };
+    window.addEventListener("afterprint", done);
+    return () => window.removeEventListener("afterprint", done);
+  }, []);
 
 
 
@@ -2149,18 +2295,34 @@ async function deleteCakeRequest(request: CakeRequest) {
     [cakeRequests]
   );
 
-  if (checkingSession) {
-
+  // Anti-flash (bug 21/12): sem loja/plano carregados, NUNCA renderiza painel
+  // (antes caía no Básico antigo por um instante). Loading neutro nas cores
+  // da loja até o painel certo estar pronto.
+  if (checkingSession || (loggedIn && !storeInfo && !storeLoadError)) {
     return (
-
-      <div className="min-h-screen bg-[#fffaf5] flex items-center justify-center">
-
-        <p className="text-gray-500">Carregando...</p>
-
+      <div className="min-h-dvh flex flex-col items-center justify-center gap-4 px-4" style={{ background: "var(--loja-bg)" }} role="status" aria-label="Carregando painel">
+        <span className="h-10 w-10 rounded-full border-4 animate-spin" style={{ borderColor: "var(--loja-border)", borderTopColor: "var(--loja-primary)" }} />
+        <p className="text-sm font-bold" style={{ color: "var(--loja-primary)" }}>Abrindo o painel da loja…</p>
       </div>
-
     );
+  }
 
+  if (loggedIn && !storeInfo && storeLoadError) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center px-4" style={{ background: "var(--loja-bg)" }}>
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-lg p-8 text-center">
+          <h1 className="text-xl font-extrabold text-[#3f3530]">Não abriu o painel</h1>
+          <p className="text-sm text-gray-500 mt-2">{storeLoadError}</p>
+          <button onClick={() => { setStoreLoadError(""); void loadStoreInfo(); }}
+            className="w-full rounded-xl text-white py-3 font-semibold mt-5" style={{ background: "var(--loja-primary)" }}>
+            Tentar de novo
+          </button>
+          <button onClick={handleLogout} className="w-full rounded-xl border border-gray-200 py-3 font-semibold mt-2 text-gray-700">
+            Sair
+          </button>
+        </div>
+      </div>
+    );
   }
 
 
@@ -2175,7 +2337,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
           <div className="text-center mb-8">
 
-            <p className="text-sm text-[#e58b9c] font-semibold mb-2">
+            <p className="text-sm text-[var(--loja-primary)] font-semibold mb-2">
 
               Maré de Doçuras
 
@@ -2225,7 +2387,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                 required
 
-                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
               />
 
@@ -2255,7 +2417,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                 required
 
-                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
               />
 
@@ -2281,7 +2443,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
               disabled={loading}
 
-              className="w-full rounded-xl bg-[#e58b9c] text-white py-3 font-semibold hover:opacity-90 transition disabled:opacity-50"
+              className="w-full rounded-xl bg-[var(--loja-primary)] text-white py-3 font-semibold hover:opacity-90 transition disabled:opacity-50"
 
             >
 
@@ -2303,23 +2465,27 @@ async function deleteCakeRequest(request: CakeRequest) {
 
   return (
 
-    <div className="min-h-screen bg-[#fffaf5] px-3 py-4 sm:px-6 sm:py-8">
+    <div className={`admin-root min-h-dvh w-full ${isIntermediario?"admin-dark p-0":"admin-light bg-[#fffaf5] px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8"}`}>
 
-      <div className="max-w-6xl mx-auto">
+      {/* Papel da comanda 58mm (portal no body, oculto na tela) */}
+      <Comanda order={comandaOrder} storeName={storeInfo?.name ?? "Sua loja"} copies={printSecondCopy ? 2 : 1} />
+      <Toaster position="top-center" richColors closeButton toastOptions={{ style: { borderColor: "var(--loja-border)", fontFamily: "var(--loja-font)" } }} />
+
+      <div className="admin-shell w-full max-w-none mx-auto min-w-0">
 
 
 
         {/* CABEÇALHO */}
 
-        <div className="bg-white rounded-3xl shadow-lg p-4 sm:p-8">
+        <div className={isIntermediario?"":"bg-white rounded-3xl shadow-lg p-4 sm:p-8 lg:p-10 xl:p-12"}>
 
 
 
-          <div className="flex items-center justify-between gap-3 mb-6">
+          {!isIntermediario && (<div className="flex items-center justify-between gap-3 mb-6">
 
             <div>
 
-              <p className="text-sm text-[#e58b9c] font-semibold">
+              <p className="text-sm text-[var(--loja-primary)] font-semibold">
 
                 Maré de Doçuras
 
@@ -2347,37 +2513,8 @@ async function deleteCakeRequest(request: CakeRequest) {
 
             <div className="flex items-center gap-2 flex-wrap justify-end">
 
-              <span className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-bold ${storeOpen ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
-
-                <span className={`h-2 w-2 rounded-full ${storeOpen ? "bg-green-500" : "bg-red-500"}`} />
-
-                {storeOpen ? "Loja aberta" : "Loja fechada"}
-
-              </span>
-
-
-
-              <button
-
-                onClick={toggleStoreStatus}
-
-                disabled={loadingStoreStatus}
-
-                className={`rounded-xl px-3 py-2 text-xs font-bold text-white transition disabled:opacity-50 ${
-
-                  storeOpen
-
-                    ? "bg-red-500 hover:bg-red-600"
-
-                    : "bg-green-600 hover:bg-green-700"
-
-                }`}
-
-              >
-
-                {loadingStoreStatus ? "..." : storeOpen ? "Fechar loja" : "Abrir loja"}
-
-              </button>
+              <StoreStatusSelector compact open={storeOpen} busy={loadingStoreStatus}
+                onChange={(v) => void toggleStoreStatus(v)} />
 
 
 
@@ -2386,7 +2523,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                 className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
                   soundEnabled
                     ? "bg-green-600 text-white hover:bg-green-700"
-                    : "bg-[#f97316] text-white hover:opacity-90"
+                    : "bg-[var(--loja-primary)] text-white hover:opacity-90"
                 }`}
               >
                 {soundEnabled ? "🔔 Som ligado" : "🔕 Ativar som"}
@@ -2419,131 +2556,10 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-          {/* MENU PRINCIPAL */}
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-6">
-
-            <button
-
-              onClick={() => setSection("products")}
-
-              className={`rounded-2xl px-3 py-3 sm:py-4 text-sm font-bold transition ${
-
-                section === "products"
-
-                  ? "bg-[#e58b9c] text-white shadow-sm"
-
-                  : "bg-[#fff5f6] text-gray-700 border border-[#f3dfe2]"
-
-              }`}
-
-            >
-
-              📦
-
-              <span className="block mt-1">
-
-                Produtos
-
-              </span>
-
-            </button>
-
-
-
-            <button
-
-              onClick={() => {
-
-                setSection("orders");
-
-                setOrderFilter("new");
-
-              }}
-
-              className={`rounded-2xl px-3 py-3 sm:py-4 text-sm font-bold transition ${
-
-                section === "orders"
-
-                  ? "bg-[#e58b9c] text-white shadow-sm"
-
-                  : "bg-[#fff5f6] text-gray-700 border border-[#f3dfe2]"
-
-              }`}
-
-            >
-
-              🛍️
-
-              <span className="block mt-1">
-
-                Pedidos
-
-              </span>
-
-
-
-              {counts.new > 0 && (
-
-                <span className="inline-flex mt-1 min-w-5 h-5 items-center justify-center rounded-full bg-red-500 text-white text-[11px] px-1">
-
-                  {counts.new}
-
-                </span>
-
-              )}
-
-            </button>
-
-
-
-            <button
-              onClick={() => setSection("cakes")}
-              className={`rounded-2xl px-3 py-3 sm:py-4 text-sm font-bold transition ${
-                section === "cakes"
-                  ? "bg-[#e58b9c] text-white shadow-sm"
-                  : "bg-[#fff5f6] text-gray-700 border border-[#f3dfe2]"
-              }`}
-            >
-              🎂
-              <span className="block mt-1">Bolos</span>
-              {pendingCakeRequests > 0 && (
-                <span className="inline-flex mt-1 min-w-5 h-5 items-center justify-center rounded-full bg-red-500 text-white text-[11px] px-1">
-                  {pendingCakeRequests}
-                </span>
-              )}
-            </button>
-
-            <button
-
-              onClick={() => setSection("settings")}
-
-              className={`rounded-2xl px-3 py-3 sm:py-4 text-sm font-bold transition ${
-
-                section === "settings"
-
-                  ? "bg-[#e58b9c] text-white shadow-sm"
-
-                  : "bg-[#fff5f6] text-gray-700 border border-[#f3dfe2]"
-
-              }`}
-
-            >
-
-              ⚙️
-
-              <span className="block mt-1">
-
-                Configurações
-
-              </span>
-
-            </button>
-
-          </div>
-
-
-
+          )}
+          <Panel store={storeInfo} section={section as PanelSection} newOrders={counts.new} pendingCakes={pendingCakeRequests}
+            gestaoTab={gestaoTab} onGestaoTab={setGestaoTab}
+            onNavigate={(key) => { setSection(key as Section); if (key === "orders") setOrderFilter("new"); }}>
           {error && (
 
             <div className="mb-5 rounded-xl bg-red-50 text-red-600 px-4 py-3 text-sm">
@@ -2558,7 +2574,12 @@ async function deleteCakeRequest(request: CakeRequest) {
 
           {/* ================= PRODUTOS ================= */}
 
-          {section === "products" && (
+          {storeInfo && <PlanCelebration store={storeInfo} />}
+          {section === "gestao" && isIntermediario && storeInfo && <Suspense fallback={<p className="text-sm text-[#7a6a63] py-8 text-center">Abrindo a gestão da loja…</p>}><Intermediario store={storeInfo} onPrintOrder={imprimirPedido} autoPrintComanda={autoPrintComanda} onSeeOrders={() => setSection("orders")} tab={gestaoTab} onTabChange={setGestaoTab} storeOpen={storeOpen} togglingStore={loadingStoreStatus} onToggleStore={(v) => void toggleStoreStatus(v)} /></Suspense>}
+          {section === "crescimento" && isPremium && storeInfo && <Premium store={storeInfo} />}
+
+          {section === "products" && isIntermediario && (<ProductsPrevia products={products} loading={loadingProducts} onCreate={openCreate} onEdit={openEdit} onDelete={deleteProduct} onToggleSoldOut={toggleSoldOut} />)}
+          {section === "products" && !isIntermediario && (
 
             <>
 
@@ -2588,7 +2609,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                   onClick={openCreate}
 
-                  className="rounded-xl bg-[#e58b9c] text-white px-4 py-3 font-semibold hover:opacity-90 transition"
+                  className="rounded-xl bg-[var(--loja-primary)] text-white px-4 py-3 font-semibold hover:opacity-90 transition"
 
                 >
 
@@ -2618,7 +2639,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
               ) : (
 
-                <div className="space-y-4">
+                <div className="grid gap-4 xl:grid-cols-2 items-start">
 
                   {products.map((product) => (
 
@@ -2779,7 +2800,8 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 {/* ================= SOLICITAÇÕES DE BOLOS ================= */}
 
-{section === "cakes" && (
+{section === "cakes" && isIntermediario && (<CakesPrevia requests={cakeRequests} loading={loadingCakeRequests} onStatus={(r,st)=>changeCakeRequestStatus(r,st as CakeRequest["status"])} onDelete={deleteCakeRequest} onReload={()=>loadCakeRequests()} />)}
+{section === "cakes" && !isIntermediario && (
   <>
     <div className="mb-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -2821,14 +2843,14 @@ async function deleteCakeRequest(request: CakeRequest) {
         </p>
       </div>
     ) : (
-      <div className="space-y-4">
+      <div className="grid gap-4 xl:grid-cols-2 items-start">
         {cakeRequests.map((request) => (
           <div
             key={request.id}
             onClick={() => markAlertSeen(`cake:${request.id}`)}
             className={
               unseenAlerts.includes(`cake:${request.id}`)
-                ? "rounded-3xl border-2 border-[#f97316] bg-orange-50 p-4 sm:p-6 shadow-md animate-pulse"
+                ? "rounded-3xl border-2 border-[var(--loja-primary)] bg-[var(--loja-soft)] p-4 sm:p-6 shadow-md animate-pulse"
                 : "rounded-3xl border border-[#f1e4df] bg-white p-4 sm:p-6 shadow-sm"
             }
           >
@@ -2902,10 +2924,10 @@ async function deleteCakeRequest(request: CakeRequest) {
                 </div>
 
                 {/* INFORMAÇÕES */}
-                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 lg:gap-4">
 
                   <div className="rounded-2xl bg-[#fffaf5] p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Data desejada
                     </p>
 
@@ -2917,7 +2939,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                   </div>
 
                   <div className="rounded-2xl bg-[#fffaf5] p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Tamanho
                     </p>
 
@@ -2933,17 +2955,17 @@ async function deleteCakeRequest(request: CakeRequest) {
                   </div>
 
                   <div className="rounded-2xl bg-[#fffaf5] p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Preço-base
                     </p>
 
-                    <p className="mt-1 text-lg font-bold text-[#e58b9c]">
+                    <p className="mt-1 text-lg font-bold text-[var(--loja-primary)]">
                       {money(request.base_price)}
                     </p>
                   </div>
 
                   <div className="rounded-2xl bg-white border border-gray-100 p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Massa
                     </p>
 
@@ -2953,7 +2975,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                   </div>
 
                   <div className="rounded-2xl bg-white border border-gray-100 p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Recheio
                     </p>
 
@@ -2963,7 +2985,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                   </div>
 
                   <div className="rounded-2xl bg-white border border-gray-100 p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Adicionais
                     </p>
 
@@ -2979,7 +3001,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                 {/* DECORAÇÃO */}
                 {request.decoration && (
                   <div className="mt-3 rounded-2xl border border-[#f1e4df] bg-white p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Decoração / tema
                     </p>
 
@@ -2992,7 +3014,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                 {/* OBSERVAÇÕES */}
                 {request.notes && (
                   <div className="mt-3 rounded-2xl border border-[#f1e4df] bg-white p-4">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400">
                       Observações
                     </p>
 
@@ -3029,25 +3051,21 @@ async function deleteCakeRequest(request: CakeRequest) {
               {/* IMAGEM DE REFERÊNCIA */}
               {request.reference_image_url && (
                 <div className="w-full lg:w-48 shrink-0">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wide text-gray-400 mb-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-400 mb-2">
                     Imagem de referência
                   </p>
 
-                  <a
-                    href={request.reference_image_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block overflow-hidden rounded-2xl border border-gray-200 bg-gray-100"
-                  >
-                    <img
-                      src={request.reference_image_url}
+                  <div className="block overflow-hidden rounded-2xl border border-gray-200 bg-gray-100">
+                    <StorageImage
+                      bucket="cake-references"
+                      value={request.reference_image_url}
                       alt={`Referência do bolo de ${request.customer_name}`}
-                      className="h-48 w-full object-cover transition hover:scale-[1.02]"
+                      className="h-48 w-full object-cover"
                     />
-                  </a>
+                  </div>
 
                   <p className="mt-2 text-center text-xs text-gray-400">
-                    Clique para abrir maior
+                    Foto de referência enviada pelos clientes
                   </p>
                 </div>
               )}
@@ -3061,13 +3079,14 @@ async function deleteCakeRequest(request: CakeRequest) {
 )}
           {/* ================= PEDIDOS ================= */}
 
-          {section === "orders" && (
+          {section === "orders" && isIntermediario && (<OrdersPipeline orders={orders} storeName={storeInfo?.name ?? "sua loja"} onStatus={changeOrderStatus} onDelete={deleteOrder} onPrint={printOrder} printingId={printingOrderId} />)}
+          {section === "orders" && !isIntermediario && (
 
             <>
 
               <div className="mb-5">
 
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 
                   <div>
 
@@ -3087,7 +3106,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                   </div>
 
-<div className="mb-6 rounded-2xl border border-gray-100 bg-gray-50/70 p-4">
+<div className="mb-6 w-full min-w-0 rounded-2xl border border-gray-100 bg-gray-50/70 p-4 sm:mb-0 sm:max-w-sm">
   <label className="block text-sm font-semibold text-gray-700 mb-2">
     🔎 Procurar pedido pelo número
   </label>
@@ -3101,7 +3120,7 @@ async function deleteCakeRequest(request: CakeRequest) {
         setOrderSearch(e.target.value.replace(/\D/g, ""))
       }
       placeholder="Digite o número do pedido..."
-      className="flex-1 rounded-xl border border-gray-200 bg-white px-4 py-3 outline-none focus:border-[#e58b9c]"
+      className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-white px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
     />
 
     {orderSearch && (
@@ -3188,7 +3207,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     orderFilter === "production"
 
-                      ? "border-orange-300 bg-orange-50"
+                      ? "border-[var(--loja-border)] bg-[var(--loja-soft)]"
 
                       : "border-gray-100 bg-white"
 
@@ -3318,7 +3337,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
               ) : (
 
-                <div className="space-y-4">
+                <div className="grid gap-4 xl:grid-cols-2 items-start">
 
                   {filteredOrders.map((order) => (
 
@@ -3330,7 +3349,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       className={
                         unseenAlerts.includes(`order:${order.id}`)
-                          ? "rounded-2xl border-2 border-[#f97316] bg-orange-50 p-4 sm:p-5 shadow-md animate-pulse"
+                          ? "rounded-2xl border-2 border-[var(--loja-primary)] bg-[var(--loja-soft)] p-4 sm:p-5 shadow-md animate-pulse"
                           : "rounded-2xl border border-gray-100 bg-white p-4 sm:p-5 shadow-sm"
                       }
 
@@ -3521,6 +3540,12 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       {/* AÇÕES */}
 
+                      {order.receipt_path && (
+                        <StorageFileButton bucket="order-receipts" path={order.receipt_path}
+                          label="🧾 Ver comprovante do Pix"
+                          className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-bold text-gray-700 hover:bg-gray-50 mt-5" />
+                      )}
+
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-5">
 
                         <button
@@ -3535,7 +3560,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                           {printingOrderId === order.id
 
-                            ? "Enviando..."
+                            ? "Abrindo impressão..."
 
                             : "🖨️ Imprimir pedido"}
 
@@ -3559,7 +3584,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                             }
 
-                            className="rounded-xl bg-[#e58b9c] text-white px-4 py-3 text-sm font-bold hover:opacity-90"
+                            className="rounded-xl bg-[var(--loja-primary)] text-white px-4 py-3 text-sm font-bold hover:opacity-90"
 
                           >
 
@@ -3651,19 +3676,17 @@ async function deleteCakeRequest(request: CakeRequest) {
 
             <>
 
-              <div className="mb-5">
-
-                <h2 className="text-xl font-bold text-[#333]">Configurações</h2>
-
-                <p className="text-sm text-gray-500 mt-1">Informações e configurações do painel.</p>
-
-              </div>
+              {isIntermediario
+                ? <PreviaHeader title="Configurações" sub="Tudo do Básico, no mesmo lugar de sempre — só mais arrumado." />
+                : (<div className="mb-5"><h2 className="text-xl font-bold text-[#333]">Configurações</h2><p className="text-sm text-gray-500 mt-1">Informações e configurações do painel.</p></div>)}
 
 
 
-              <div className="space-y-3">
+              {/* Ordem pedida pelo Guilherme (21/12 22:05): status da loja, som do painel,
+                  conta de pagamento e avisos no celular mais pra cima, acima da impressora de balcão. */}
+              <div className="grid gap-3 xl:grid-cols-2 items-start mb-3">
 
-                <div className={`rounded-2xl border p-5 ${storeOpen ? "border-green-100 bg-green-50" : "border-red-100 bg-red-50"}`}>
+                <div className={`rounded-2xl border p-4 sm:p-5 ${storeOpen ? "border-green-100 bg-green-50" : "border-red-100 bg-red-50"}`}>
 
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
 
@@ -3685,19 +3708,8 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     </div>
 
-                    <button
-
-                      onClick={toggleStoreStatus}
-
-                      disabled={loadingStoreStatus}
-
-                      className={`rounded-xl px-5 py-3 text-sm font-bold text-white transition disabled:opacity-50 ${storeOpen ? "bg-red-500 hover:bg-red-600" : "bg-green-600 hover:bg-green-700"}`}
-
-                    >
-
-                      {loadingStoreStatus ? "Salvando..." : storeOpen ? "Fechar loja" : "Abrir loja"}
-
-                    </button>
+                    <StoreStatusSelector open={storeOpen} busy={loadingStoreStatus}
+                      onChange={(v) => void toggleStoreStatus(v)} />
 
                   </div>
 
@@ -3705,35 +3717,25 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-                <div className="rounded-2xl border border-gray-100 bg-[#fffaf5] p-5">
-
-                  <p className="text-xs font-bold uppercase tracking-wide text-[#e58b9c]">Loja</p>
-
-                  <h3 className="font-bold text-gray-800 mt-1">Maré de Doçuras</h3>
-
-                  <p className="text-sm text-gray-500 mt-1">Sistema de cardápio e pedidos online.</p>
-
+                {isIntermediario && (
+                <div className="rounded-2xl border border-[var(--loja-border)] bg-white p-4 sm:p-5">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">Som do painel</p>
+                  <h3 className="font-bold text-gray-800 mt-1">{soundEnabled ? "🔔 Som de pedido novo ligado" : "🔕 Som de pedido novo desligado"}</h3>
+                  <p className="text-sm text-gray-500 mt-1">Com o painel aberto, pedido novo apita até ser visto (para sozinho em 5 minutos).</p>
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    <button onClick={toggleSound} className="rounded-xl px-5 py-3 text-sm font-bold text-white bg-[var(--loja-primary)] hover:opacity-90 transition">{soundEnabled ? "Desligar som" : "Ativar som"}</button>
+                    <button onClick={testSound} className="rounded-xl px-5 py-3 text-sm font-bold border border-[var(--loja-border)] bg-[var(--loja-soft)] text-gray-800">🔔 Testar som</button>
+                  </div>
+                  {soundTestMsg && <p className="text-sm font-semibold text-gray-700 bg-[var(--loja-soft)] border border-[var(--loja-border)] rounded-xl px-4 py-3 mt-4">{soundTestMsg}</p>}
                 </div>
+                )}
+
+
+
 
                 <div className="rounded-2xl border border-gray-100 bg-white p-5">
 
-                  <p className="font-semibold text-gray-800">📦 Produtos</p>
-
-                  <p className="text-sm text-gray-500 mt-1">{products.length} produto(s) cadastrado(s).</p>
-
-                </div>
-
-                <div className="rounded-2xl border border-gray-100 bg-white p-5">
-
-                  <p className="font-semibold text-gray-800">🛍️ Pedidos</p>
-
-                  <p className="text-sm text-gray-500 mt-1">{orders.length} pedido(s) registrado(s).</p>
-
-                </div>
-
-                <div className="rounded-2xl border border-gray-100 bg-white p-5">
-
-                  <p className="text-xs font-bold uppercase tracking-wide text-[#e58b9c]">Pagamentos online</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">Pagamentos online</p>
 
                   <h3 className="font-bold text-gray-800 mt-1">Conta Mercado Pago da loja</h3>
 
@@ -3782,7 +3784,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                 <div className="rounded-2xl border border-gray-100 bg-white p-5">
 
-                  <p className="text-xs font-bold uppercase tracking-wide text-[#e58b9c]">Avisos no celular</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">Avisos no celular</p>
 
                   <h3 className="font-bold text-gray-800 mt-1">Pedido novo apita no seu celular</h3>
 
@@ -3822,35 +3824,31 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                   )}
 
-                  {(pushState === "off" || pushState === "on") && (
-
-                    <button
-
-                      onClick={togglePush}
-
-                      disabled={pushBusy}
-
-                      className={`rounded-xl px-5 py-3 text-sm font-bold text-white transition disabled:opacity-50 mt-4 ${pushState === "on" ? "bg-gray-400 hover:bg-gray-500" : "bg-[#e58b9c] hover:bg-[#d9778a]"}`}
-
-                    >
-
-                      {pushBusy ? "Aguarde..." : pushState === "on" ? "Desativar avisos neste celular" : "Ativar avisos neste celular"}
-
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    {(pushState === "off" || pushState === "on") && (
+                      <button
+                        onClick={togglePush}
+                        disabled={pushBusy}
+                        className={`rounded-xl px-5 py-3 text-sm font-bold text-white transition disabled:opacity-50 ${pushState === "on" ? "bg-gray-400 hover:bg-gray-500" : "bg-[var(--loja-primary)] hover:opacity-90"}`}
+                      >
+                        {pushBusy ? "Aguarde..." : pushState === "on" ? "Desativar avisos neste celular" : "Ativar avisos neste celular"}
+                      </button>
+                    )}
+                    <button onClick={() => void testPush()}
+                      className="rounded-xl px-5 py-3 text-sm font-bold border border-[var(--loja-border)] bg-[var(--loja-soft)] text-gray-800">
+                      📲 Testar push
                     </button>
-
+                  </div>
+                  {pushTestMsg && (
+                    <p className="text-sm font-semibold text-gray-700 bg-[var(--loja-soft)] border border-[var(--loja-border)] rounded-xl px-4 py-3 mt-4">{pushTestMsg}</p>
                   )}
 
                 </div>
 
-                <div className="rounded-2xl border border-yellow-100 bg-yellow-50 p-5">
-
-                  <p className="font-semibold text-yellow-800">🚧 Próximas configurações</p>
-
-                  <p className="text-sm text-yellow-700 mt-1">Taxa de entrega e outras opções serão adicionadas futuramente. Promoções já estão disponíveis no cadastro dos produtos.</p>
-
-                </div>
 
               </div>
+
+              {storeInfo && <div className="mb-3"><Configuracoes store={storeInfo} dark={isIntermediario} onSaved={loadStoreInfo} /></div>}
 
             </>
 
@@ -3864,7 +3862,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
           <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-3 py-4 sm:px-4 sm:py-6">
 
-            <div className="w-full max-w-2xl max-h-[94vh] overflow-y-auto bg-white rounded-3xl shadow-2xl p-5 sm:p-8">
+            <div className={`w-full max-w-2xl max-h-[94vh] overflow-y-auto rounded-3xl shadow-2xl p-5 sm:p-8 ${isIntermediario ? "produto-previa bg-white border border-[var(--loja-border)]" : "bg-white"}`}>
 
 
 
@@ -3872,7 +3870,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                 <div>
 
-                  <p className="text-sm text-[#e58b9c] font-semibold">
+                  <p className="text-sm text-[var(--loja-primary)] font-semibold">
 
                     {creatingProduct
 
@@ -3956,7 +3954,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       }}
 
-                      className="rounded-xl bg-[#e58b9c] text-white px-3 py-2 text-sm font-semibold"
+                      className="rounded-xl bg-[var(--loja-primary)] text-white px-3 py-2 text-sm font-semibold"
 
                     >
 
@@ -3996,7 +3994,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                           placeholder="Ex.: Chocolate"
 
-                          className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                          className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                         />
 
@@ -4024,7 +4022,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                           }
 
-                          className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                          className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                         >
 
@@ -4076,7 +4074,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                           }
 
-                          className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                          className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                         />
 
@@ -4100,7 +4098,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                           }
 
-                          className="rounded-xl bg-[#e58b9c] text-white px-4 py-2 text-sm font-semibold"
+                          className="rounded-xl bg-[var(--loja-primary)] text-white px-4 py-2 text-sm font-semibold"
 
                         >
 
@@ -4342,7 +4340,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     }
 
-                    className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                    className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                   />
 
@@ -4378,7 +4376,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     rows={3}
 
-                    className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c] resize-none"
+                    className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)] resize-none"
 
                   />
 
@@ -4420,7 +4418,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       }
 
-                      className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                      className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                     />
 
@@ -4456,7 +4454,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       }
 
-                      className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                      className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                     />
 
@@ -4496,7 +4494,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     placeholder="Ex.: Mais pedido"
 
-                    className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                    className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                   />
 
@@ -4546,7 +4544,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                       }}
 
-                      className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-xl file:border-0 file:bg-[#e58b9c] file:px-4 file:py-3 file:font-semibold file:text-white file:cursor-pointer disabled:opacity-50"
+                      className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-xl file:border-0 file:bg-[var(--loja-primary)] file:px-4 file:py-3 file:font-semibold file:text-white file:cursor-pointer disabled:opacity-50"
 
                     />
 
@@ -4554,7 +4552,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     {uploadingImage && (
 
-                      <p className="text-sm font-semibold text-[#e58b9c]">
+                      <p className="text-sm font-semibold text-[var(--loja-primary)]">
 
                         ⏳ Enviando e otimizando imagem...
 
@@ -4594,7 +4592,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     placeholder="https\://..."
 
-                    className="w-full mt-2 rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]"
+                    className="w-full mt-2 rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
 
                   />
 
@@ -4658,7 +4656,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     }
 
-                    className="w-5 h-5 accent-[#e58b9c]"
+                    className="w-5 h-5 accent-[var(--loja-primary)]"
 
                   />
 
@@ -4706,7 +4704,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     }
 
-                    className="w-5 h-5 accent-[#e58b9c]"
+                    className="w-5 h-5 accent-[var(--loja-primary)]"
 
                   />
 
@@ -4723,7 +4721,7 @@ async function deleteCakeRequest(request: CakeRequest) {
                   {editingProduct.promo_active && (
                     <div>
                       <label className="block text-sm font-semibold text-gray-700 mb-2">Preço promocional</label>
-                      <input type="number" min="0.01" step="0.01" value={editingProduct.promo_price ?? ""} onChange={(e) => updateEditingProduct("promo_price", e.target.value === "" ? null : Number(e.target.value))} className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#e58b9c]" placeholder="Ex.: 9.90" />
+                      <input type="number" min="0.01" step="0.01" value={editingProduct.promo_price ?? ""} onChange={(e) => updateEditingProduct("promo_price", e.target.value === "" ? null : Number(e.target.value))} className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]" placeholder="Ex.: 9.90" />
                       <p className="text-xs text-gray-500 mt-2">O valor deve ser menor que o preço normal de {money(editingProduct.price)}.</p>
                     </div>
                   )}
@@ -4765,7 +4763,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                   disabled={loadingProducts}
 
-                  className="rounded-xl bg-[#e58b9c] text-white px-5 py-3 font-semibold hover:opacity-90 disabled:opacity-50"
+                  className="rounded-xl bg-[var(--loja-primary)] text-white px-5 py-3 font-semibold hover:opacity-90 disabled:opacity-50"
 
                 >
 
@@ -4792,6 +4790,8 @@ async function deleteCakeRequest(request: CakeRequest) {
           </div>
 
         )}
+
+          </Panel>
 
       </div>
 

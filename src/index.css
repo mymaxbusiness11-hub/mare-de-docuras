@@ -1,20 +1,39 @@
+@import url("https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Manrope:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap");
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Playfair+Display:wght@500;600;700&display=swap");
 @import "tailwindcss";
 
 :root {
-  font-family: "DM Sans", sans-serif;
+  --loja-primary: #E85E69;
+  --loja-secondary: #079FA6;
+  --loja-bg: #FFF9F2;
+  --loja-soft: #fff5f6;
+  --loja-border: #f3dfe2;
+  --loja-font: "DM Sans", sans-serif;
+  font-family: var(--loja-font);
   color: #493e38;
-  background: #fff9f2;
+  background: var(--loja-bg);
   font-synthesis: none;
 }
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  background: var(--loja-bg);
 }
 
 body {
   margin: 0;
   min-width: 320px;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  background: var(--loja-bg);
+}
+
+#root {
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 button,
@@ -73,3 +92,83 @@ button {
   height: 100%;
   border: 0;
 }
+
+/* Prévia aprovada — painel Intermediário/Premium dark Máximo Menu, roupa da loja via --loja-* */
+.painel-previa{--bg:#0a0a0c;--bg2:#101013;--panel:#15151a;--panel2:#1b1b21;--line:#26262e;--ink:#f5f2ee;--mut:#a8a29a;--dim:#76716a;--orange:#ff6a00;--orange2:#ff8a2a;--store:var(--loja-primary);background:radial-gradient(900px 480px at 100% 0,rgba(255,106,0,.16),transparent 60%),var(--bg);color:var(--ink);font-family:Manrope,var(--loja-font),sans-serif;border-radius:24px;padding:18px;margin:0;overflow-x:clip}
+.painel-previa h1,.painel-previa h2,.painel-previa h3,.painel-previa h4{font-family:Sora,Manrope,sans-serif;letter-spacing:-.02em;color:var(--ink)}
+.painel-previa .pv-card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:18px}
+.painel-previa .pv-kpi{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:16px;min-width:0}
+.painel-previa .pv-input{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:14px;color:var(--ink)}
+.painel-previa .pv-btn{background:var(--loja-primary);color:#fff;border-radius:13px;padding:11px 18px;font-weight:800;font-size:14px;box-shadow:0 10px 24px -12px var(--loja-primary)}
+.painel-previa .pv-ghost{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:13px;padding:10px 14px;font-weight:700;font-size:13px}
+.painel-previa .pv-pill{display:inline-flex;border-radius:99px;padding:3px 10px;font-size:11px;font-weight:800}
+.painel-previa .bg-white{background:var(--panel)!important;color:var(--ink)}
+.painel-previa .text-gray-500,.painel-previa .text-gray-400,.painel-previa .text-gray-700{color:var(--mut)!important}
+.painel-previa .border-gray-200,.painel-previa .border-gray-100{border-color:var(--line)!important}
+.painel-previa input,.painel-previa select,.painel-previa textarea{background:var(--bg2);color:var(--ink);border-color:var(--line)}
+@media(max-width:820px){.painel-previa{padding:14px;border-radius:20px}.painel-previa .pv-card{padding:15px}}
+.painel-previa .text-\[\#3F3530\]{color:var(--ink)!important}
+/* Configurações/Bolos/Produtos reais dentro do shell da prévia */
+.painel-previa .bg-\[\#fffaf5\],.painel-previa .bg-green-50,.painel-previa .bg-red-50{background:linear-gradient(180deg,var(--panel2),var(--panel))!important;border-color:var(--line)!important}
+.painel-previa .text-gray-800,.painel-previa .text-\[\#333\]{color:var(--ink)!important}
+.painel-previa .text-green-700,.painel-previa .text-green-800{color:#4ade80!important}
+.painel-previa .text-red-700,.painel-previa .text-red-800,.painel-previa .text-red-600{color:#f87171!important}
+.painel-previa .border-green-100,.painel-previa .border-red-100{border-color:var(--line)!important}
+.painel-previa .rounded-2xl.border{border-radius:18px}
+.painel-previa .bg-amber-50,.painel-previa .bg-yellow-50{background:linear-gradient(180deg,var(--panel2),var(--panel))!important;border-color:var(--line)!important;color:var(--mut)!important}
+.painel-previa .text-amber-800,.painel-previa .text-yellow-800{color:var(--ink)!important}
+
+/* Formulário Novo produto no padrão da prévia (Intermediário/Premium) */
+.produto-previa h2,.produto-previa h3{color:#3f3530!important}
+.produto-previa p,.produto-previa label{color:#7a6a63!important}
+.produto-previa input,.produto-previa select,.produto-previa textarea{background:#fff!important;border:1px solid var(--loja-border)!important;color:#3f3530!important;border-radius:12px!important}
+.produto-previa .bg-\[\#fffaf5\]{background:var(--loja-soft)!important;border-color:var(--loja-border)!important}
+
+/* Tela grande de verdade (21/12): painel ocupa a largura útil do PC,
+   cada bloco no seu canto; celular mantém o desenho aprovado. */
+html,body,#root{width:100%;max-width:100%;overflow-x:clip;overscroll-behavior-x:none}
+.admin-root{overflow-x:clip}
+html:has(.admin-dark),body:has(.admin-dark){background:#0a0a0c}
+html:has(.admin-light),body:has(.admin-light){background:#fffaf5}
+.admin-shell{min-width:0}
+.admin-shell img,.admin-shell video,.admin-shell canvas{max-width:100%}
+@media(min-width:1024px){
+  .painel-previa{padding:26px;border-radius:28px;min-height:calc(100dvh - 4rem)}
+  .painel-previa .pv-card{padding:22px}
+  .painel-previa .pv-kpi{padding:20px}
+  .painel-previa h2{font-size:1.65rem;line-height:1.15}
+  .painel-previa h3{font-size:1.08rem}
+}
+@media(min-width:1280px){
+  .painel-previa{padding:30px}
+  .painel-previa .pv-card{padding:24px}
+  .painel-previa .pv-kpi{padding:22px}
+}
+@media(min-width:1536px){
+  .painel-previa{padding:34px}
+}
+@media(max-width:820px){.painel-previa{margin:0}}
+
+/* Correção foto PC 21/12: painel ocupa a tela inteira, sem borda/corte */
+.painel-previa{border-radius:0;min-height:100dvh;width:100%;max-width:100%}
+.painel-previa .grid>*{min-width:0}
+.painel-previa p,.painel-previa span,.painel-previa b{overflow-wrap:break-word}
+@media(min-width:1024px){.painel-previa{border-radius:0;min-height:100dvh;padding:28px 32px}}
+@media(min-width:1920px){.painel-previa{padding:32px 44px}}
+
+/* Identidade da loja (21/12): painel veste o cardápio da loja.
+   Preto/laranja Máximo Menu só em selo/pontos de marca. */
+.painel-previa{--bg:var(--loja-bg);--bg2:#fff;--panel:#fff;--panel2:var(--loja-soft);--line:var(--loja-border);--ink:#3f3530;--mut:#7a6a63;--dim:#9a8a83;background:radial-gradient(900px 480px at 100% 0,color-mix(in srgb,var(--loja-primary) 16%,transparent),transparent 60%),var(--loja-bg);color:var(--ink);font-family:var(--loja-font),sans-serif}
+.painel-previa h1,.painel-previa h2,.painel-previa h3,.painel-previa h4{font-family:var(--loja-font),sans-serif;color:var(--ink)}
+.painel-previa .pv-card,.painel-previa .pv-kpi{background:#fff;border-color:var(--loja-border);box-shadow:0 10px 30px -22px color-mix(in srgb,var(--loja-primary) 55%,transparent)}
+.painel-previa aside{background:rgba(255,255,255,.9)!important;border-color:var(--loja-border)!important}
+.painel-previa aside button{color:var(--mut)}
+html:has(.admin-dark),body:has(.admin-dark){background:var(--loja-bg)}
+.admin-dark{background:var(--loja-bg)!important}
+
+.painel-previa aside button.bg-\[var\(--loja-primary\)\]{color:#fff}
+
+/* Auditoria visual 21/12: nada fora do enquadramento em qualquer largura */
+img, svg, video, canvas { max-width: 100%; }
+input, select, textarea { min-width: 0; max-width: 100%; }
+h1, h2, h3, h4, p, span, label, button { overflow-wrap: break-word; }

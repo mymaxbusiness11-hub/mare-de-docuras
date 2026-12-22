@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Admin from "./Admin";
+import Convite from "./Convite";
 import logoUrl from "./imports/ChatGPT_Image_24_de_set._de_2026__16_49_11.png";
 import boloFlamengo from "./imports/IMG_7341.jpeg";
 import boloAniversario from "./imports/IMG_7342.jpeg";
@@ -7,7 +8,50 @@ import boloAzul from "./imports/IMG_7343.jpeg";
 import { supabase } from "./lib/supabase";
 
 
-const WHATSAPP_NUMBER = "5521966836434";
+// Rota por loja (Etapa 4, 21/12/2026): "/" continua sendo a Maré,
+// "/<slug>" é o cardápio da loja daquele slug; "/admin" e "/convite"
+// intactos. Slug inexistente mostra "loja não encontrada" — nunca cai
+// na Maré fingindo ser outra loja.
+const LOJA_PADRAO_SLUG = "mare-de-docuras";
+// Trava declarada do módulo doceria: bolo personalizado só aparece pra
+// Maré enquanto não existir coluna de módulo por loja no banco.
+const slugTemBoloPersonalizado = (slug: string) => slug === LOJA_PADRAO_SLUG;
+const WHATSAPP_MARE = "5521966836434";
+const NOME_MARE = "Maré de Doçuras";
+const PRODUTO_SEM_FOTO =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="700"><rect width="100%" height="100%" fill="#efe9e4"/><text x="50%" y="52%" font-family="sans-serif" font-size="34" fill="#9a8a83" text-anchor="middle">Sem foto</text></svg>'
+  );
+
+function resolveStoreSlug(pathname: string): { slug: string; valid: boolean } {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/") return { slug: LOJA_PADRAO_SLUG, valid: true };
+  const segment = path.slice(1);
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    return { slug: segment, valid: false };
+  }
+  const slug = decoded.toLowerCase();
+  return { slug, valid: /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) };
+}
+
+function normalizeWhatsapp(value: string | null | undefined): string | null {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (digits.length >= 12 && digits.length <= 13) return digits;
+  if (digits.length === 10 || digits.length === 11) return `55${digits}`;
+  return null;
+}
+
+function slugLabel(slug: string): string {
+  return slug
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
 
 type Option = { name: string; price?: number; soldOut?: boolean };
 type AddOn = { name: string; price: number };
@@ -341,34 +385,61 @@ return (
 function Header({
   onCart,
   storeOpen,
+  storeSettings,
+  storeName,
+  storeLogo,
+  whatsappNumber,
+  isMare,
 }: {
   onCart: () => void;
   storeOpen: boolean;
+  storeSettings: PublicStoreSettings | null;
+  storeName: string;
+  storeLogo: string | null;
+  whatsappNumber: string | null;
+  isMare: boolean;
 }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-[#E9DDD1]/80 bg-[#FFF9F2]/95 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-[#E9DDD1]/80 bg-[color-mix(in_srgb,var(--loja-bg)_95%,transparent)] backdrop-blur-xl">
       <div className="mx-auto flex h-[76px] max-w-7xl items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-2.5">
-          <img
-            src={logoUrl}
-            alt="Maré de Doçuras"
-            className="h-14 w-14 rounded-2xl object-cover shadow-[0_5px_18px_rgba(232,94,105,.14)]"
-          />
-
-          <div className="leading-none">
-            <strong className="font-display text-[22px] font-semibold text-[#E85E69]">
-              Maré
-            </strong>
-
-            <span className="block text-[11px] font-bold uppercase tracking-[0.16em] text-[#079FA6]">
-              de Doçuras
+          {storeLogo || isMare ? (
+            <img
+              src={storeLogo ?? logoUrl}
+              alt={storeName}
+              className="h-14 w-14 shrink-0 rounded-2xl object-cover shadow-[0_5px_18px_rgba(232,94,105,.14)]"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-[var(--loja-primary)] font-display text-2xl font-semibold text-white shadow-[0_5px_18px_rgba(0,0,0,.14)]"
+            >
+              {storeName.trim().charAt(0).toUpperCase() || "L"}
             </span>
+          )}
+
+          <div className="min-w-0 leading-none">
+            {isMare && storeName === NOME_MARE ? (
+              <>
+                <strong className="font-display text-[22px] font-semibold text-[var(--loja-primary)]">
+                  Maré
+                </strong>
+
+                <span className="block text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--loja-secondary)]">
+                  de Doçuras
+                </span>
+              </>
+            ) : (
+              <strong className="block max-w-[38vw] truncate font-display text-[22px] font-semibold text-[var(--loja-primary)] sm:max-w-[320px]">
+                {storeName}
+              </strong>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           <span
-            className={`hidden items-center gap-1.5 rounded-full px-3 py-2 text-[10px] font-extrabold sm:inline-flex ${
+            className={`hidden items-center gap-1.5 rounded-full px-3 py-2 text-[11px] font-extrabold sm:inline-flex ${
               storeOpen
                 ? "bg-green-50 text-green-700"
                 : "bg-red-50 text-red-700"
@@ -381,32 +452,35 @@ function Header({
             />
 
             {storeOpen ? "Loja aberta" : "Loja fechada"}
+            {storeSettings && <> · ⏱️ {storeSettings.prepMinutes} min{todayHoursLabel(storeSettings.openingHours) ? ` · ${todayHoursLabel(storeSettings.openingHours)}` : ""}</>}
           </span>
 
           <a
             href="#produtos"
-            className="hidden text-sm font-semibold text-[#675952] transition hover:text-[#E85E69] sm:block"
+            className="hidden text-sm font-semibold text-[#675952] transition hover:text-[var(--loja-primary)] sm:block"
           >
             Cardápio
           </a>
 
           <button
             onClick={onCart}
-            className="rounded-full bg-[#079FA6] p-3 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#078c92]"
+            className="rounded-full bg-[var(--loja-secondary)] p-3 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
             aria-label="Abrir meu pedido"
           >
             <Icon name="bag" size={19} />
           </button>
 
-          <a
-            href={`https://wa.me/${WHATSAPP_NUMBER}`}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#20BD5A]"
-          >
-            <Icon name="whatsapp" size={18} />
-            <span className="hidden sm:inline">WhatsApp</span>
-          </a>
+          {whatsappNumber && (
+            <a
+              href={`https://wa.me/${whatsappNumber}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#20BD5A]"
+            >
+              <Icon name="whatsapp" size={18} />
+              <span className="hidden sm:inline">WhatsApp</span>
+            </a>
+          )}
         </div>
       </div>
     </header>
@@ -423,7 +497,7 @@ function QuantitySelector({
   return (
     <div className="flex h-11 items-center rounded-full border border-[#E5D8CB] bg-white shadow-sm">
       <button
-        className="grid h-11 w-11 place-items-center text-[#E85E69] transition hover:bg-[#FFF1F1] disabled:opacity-35"
+        className="grid h-11 w-11 place-items-center text-[var(--loja-primary)] transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] disabled:opacity-35"
         onClick={() => onChange(value - 1)}
         disabled={value <= 1}
         aria-label="Diminuir quantidade"
@@ -434,7 +508,7 @@ function QuantitySelector({
       <span className="w-8 text-center text-sm font-bold">{value}</span>
 
       <button
-        className="grid h-11 w-11 place-items-center text-[#E85E69] transition hover:bg-[#FFF1F1]"
+        className="grid h-11 w-11 place-items-center text-[var(--loja-primary)] transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
         onClick={() => onChange(value + 1)}
         aria-label="Aumentar quantidade"
       >
@@ -482,19 +556,19 @@ function ProductCard({
         {!product.soldOut && (
           <div className="absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap gap-2">
             {isPromotion && (
-              <span className="rounded-full bg-[#E85E69] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[.08em] text-white shadow-sm">
+              <span className="rounded-full bg-[var(--loja-primary)] px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.08em] text-white shadow-sm">
                 🔥 Promoção
               </span>
             )}
 
             {product.featured && (
-              <span className="rounded-full bg-[#FFF4D6] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[.08em] text-[#9A6A00] shadow-sm">
+              <span className="rounded-full bg-[#FFF4D6] px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.08em] text-[#9A6A00] shadow-sm">
                 ⭐ Mais pedido
               </span>
             )}
 
             {product.is_new && (
-              <span className="rounded-full bg-[#E8F8F7] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[.08em] text-[#078E95] shadow-sm">
+              <span className="rounded-full bg-[#E8F8F7] px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.08em] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)] shadow-sm">
                 🆕 Novo
               </span>
             )}
@@ -518,7 +592,7 @@ function ProductCard({
         </p>
 
         <div className="mt-auto pt-4">
-          <span className="block text-[10px] font-bold uppercase tracking-[.08em] text-[#9B8A80]">
+          <span className="block text-[11px] font-bold uppercase tracking-[.08em] text-[#9B8A80]">
             a partir de
           </span>
 
@@ -532,7 +606,7 @@ function ProductCard({
 
               <strong
                 className={`block text-lg sm:text-xl ${
-                  isPromotion ? "text-[#E85E69]" : "text-[#079FA6]"
+                  isPromotion ? "text-[var(--loja-primary)]" : "text-[var(--loja-secondary)]"
                 }`}
               >
                 {money(basePrice)}
@@ -542,7 +616,7 @@ function ProductCard({
             <button
               disabled={product.soldOut || !storeOpen}
               onClick={() => onAdd(product)}
-              className="rounded-full bg-[#E85E69] px-3 py-2.5 text-[11px] font-extrabold text-white transition hover:-translate-y-0.5 hover:bg-[#d94f5b] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] sm:px-5 sm:text-sm"
+              className="rounded-full bg-[var(--loja-primary)] px-3 py-2.5 text-[11px] font-extrabold text-white transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] sm:px-5 sm:text-sm"
             >
               {product.soldOut ? "Indisponível" : "Adicionar"}
             </button>
@@ -609,7 +683,7 @@ function ProductModal({
         event.target === event.currentTarget && onClose()
       }
     >
-      <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-[30px] bg-[#FFF9F2] shadow-2xl sm:max-w-lg sm:rounded-[30px]">
+      <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-[30px] bg-[var(--loja-bg)] shadow-2xl sm:max-w-lg sm:rounded-[30px]">
         <div className="relative h-48 overflow-hidden sm:h-56">
           <img
             src={product.image}
@@ -620,7 +694,7 @@ function ProductModal({
           <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent" />
 
           {isPromotion && (
-            <span className="absolute bottom-4 left-4 rounded-full bg-[#E85E69] px-3 py-2 text-xs font-extrabold text-white shadow-sm">
+            <span className="absolute bottom-4 left-4 rounded-full bg-[var(--loja-primary)] px-3 py-2 text-xs font-extrabold text-white shadow-sm">
               🔥 Promoção
             </span>
           )}
@@ -635,7 +709,7 @@ function ProductModal({
         </div>
 
         <div className="p-5 sm:p-7">
-          <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#E85E69]">
+          <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-primary)]">
             Monte do seu jeito
           </p>
 
@@ -656,7 +730,7 @@ function ProductModal({
 
             <p
               className={`text-2xl font-extrabold ${
-                isPromotion ? "text-[#E85E69]" : "text-[#079FA6]"
+                isPromotion ? "text-[var(--loja-primary)]" : "text-[var(--loja-secondary)]"
               }`}
             >
               {money(basePrice)}
@@ -677,8 +751,8 @@ function ProductModal({
                       item.soldOut
                         ? "cursor-not-allowed bg-[#F3ECE6] opacity-55"
                         : flavor?.name === item.name
-                        ? "border-[#E85E69] bg-[#FFF1F1]"
-                        : "border-[#E7DBD1] bg-white hover:border-[#E9A5AA]"
+                        ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
+                        : "border-[#E7DBD1] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                     }`}
                   >
                     <span className="flex items-center gap-3 text-sm font-semibold">
@@ -688,7 +762,7 @@ function ProductModal({
                         checked={flavor?.name === item.name}
                         disabled={item.soldOut}
                         onChange={() => setFlavor(item)}
-                        className="accent-[#E85E69]"
+                        className="accent-[var(--loja-primary)]"
                       />
 
                       {item.name}
@@ -719,8 +793,8 @@ function ProductModal({
                     key={item.name}
                     className={`flex cursor-pointer items-center justify-between rounded-2xl border p-3.5 transition ${
                       addOns.some((chosen) => chosen.name === item.name)
-                        ? "border-[#079FA6] bg-[#EDFAF9]"
-                        : "border-[#E7DBD1] bg-white hover:border-[#8DD5D3]"
+                        ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)]"
+                        : "border-[#E7DBD1] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                     }`}
                   >
                     <span className="flex items-center gap-3 text-sm font-semibold">
@@ -730,13 +804,13 @@ function ProductModal({
                           (chosen) => chosen.name === item.name
                         )}
                         onChange={() => toggleAddOn(item)}
-                        className="accent-[#079FA6]"
+                        className="accent-[var(--loja-secondary)]"
                       />
 
                       {item.name}
                     </span>
 
-                    <span className="text-xs font-bold text-[#079FA6]">
+                    <span className="text-xs font-bold text-[var(--loja-secondary)]">
                       + {money(item.price)}
                     </span>
                   </label>
@@ -747,7 +821,7 @@ function ProductModal({
 
           <div className="mt-7 flex items-center justify-between">
             <div>
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-[#94837A]">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#94837A]">
                 Quantidade
               </span>
 
@@ -760,13 +834,13 @@ function ProductModal({
             </div>
 
             <div className="text-right">
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-[#94837A]">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#94837A]">
                 Total
               </span>
 
               <strong
                 className={`text-2xl ${
-                  isPromotion ? "text-[#E85E69]" : "text-[#079FA6]"
+                  isPromotion ? "text-[var(--loja-primary)]" : "text-[var(--loja-secondary)]"
                 }`}
               >
                 {money(unitPrice * quantity)}
@@ -783,7 +857,7 @@ function ProductModal({
                 addOns,
               })
             }
-            className="mt-6 w-full rounded-full bg-[#E85E69] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(232,94,105,.25)] transition hover:-translate-y-0.5 hover:bg-[#d94f5b]"
+            className="mt-6 w-full rounded-full bg-[var(--loja-primary)] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(232,94,105,.25)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]"
           >
             Adicionar ao pedido
           </button>
@@ -818,7 +892,10 @@ function crc16Ccitt(payload: string) {
   return crc.toString(16).toUpperCase().padStart(4, "0");
 }
 
-const MARE_PENDING_ORDER_KEY = "mare_pending_order";
+// Pedido pendente é por loja: o Pix pendente da Maré não reabre no
+// cardápio de outra loja (a chave antiga da Maré fica como está).
+const pendingOrderKey = (slug: string) =>
+  slug === LOJA_PADRAO_SLUG ? "mare_pending_order" : `pending_order_${slug}`;
 const MARE_PENDING_ORDER_TTL = 2 * 60 * 60 * 1000;
 
 type PendingOrder = {
@@ -834,11 +911,12 @@ type PendingOrder = {
 };
 
 function savePendingOrder(
+  slug: string,
   orderId: number,
   extra?: Partial<Omit<PendingOrder, "orderId" | "createdAt">>
 ) {
   localStorage.setItem(
-    MARE_PENDING_ORDER_KEY,
+    pendingOrderKey(slug),
     JSON.stringify({
       orderId,
       createdAt: Date.now(),
@@ -847,9 +925,9 @@ function savePendingOrder(
   );
 }
 
-function getPendingOrder(): PendingOrder | null {
+function getPendingOrder(slug: string): PendingOrder | null {
   try {
-    const raw = localStorage.getItem(MARE_PENDING_ORDER_KEY);
+    const raw = localStorage.getItem(pendingOrderKey(slug));
     if (!raw) return null;
 
     const saved = JSON.parse(raw) as PendingOrder;
@@ -859,19 +937,19 @@ function getPendingOrder(): PendingOrder | null {
       !saved?.createdAt ||
       Date.now() - saved.createdAt > MARE_PENDING_ORDER_TTL
     ) {
-      localStorage.removeItem(MARE_PENDING_ORDER_KEY);
+      localStorage.removeItem(pendingOrderKey(slug));
       return null;
     }
 
     return saved;
   } catch {
-    localStorage.removeItem(MARE_PENDING_ORDER_KEY);
+    localStorage.removeItem(pendingOrderKey(slug));
     return null;
   }
 }
 
-function getPendingOrderId(): number | null {
-  const saved = getPendingOrder();
+function getPendingOrderId(slug: string): number | null {
+  const saved = getPendingOrder(slug);
   return saved ? Number(saved.orderId) : null;
 }
 
@@ -886,40 +964,120 @@ function formatCountdown(ms: number) {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-// Lê is_open + pix_dinamico_ativo; se a coluna do interruptor ainda não
-// existir no banco, cai para a leitura antiga só de is_open.
-async function fetchStoreSettings(): Promise<{
-  isOpen: boolean;
-  pixDinamicoAtivo: boolean;
-} | null> {
-  const withFlag = await supabase
-    .from("store_settings")
-    .select("is_open,pix_dinamico_ativo")
-    .eq("id", 1)
-    .single();
+// Configurações públicas da loja (view public_store_status): aberto/fechado,
+// horário, preparo, dinheiro/maquininha e chave Pix fixa cadastrados no painel.
+export type PublicStoreSettings = {
+  storeId: string | null;
+  slug: string;
+  name: string | null;
+  whatsapp: string | null;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  primaryColor: string | null;
+  secondaryColor: string | null;
+  backgroundColor: string | null;
+  fontFamily: string | null;
+  isOpen: boolean; pixDinamicoAtivo: boolean; prepMinutes: number;
+  acceptsCash: boolean; acceptsCardOnDelivery: boolean;
+  pixKey: string | null; openingHours: Record<string, { open: string; close: string; closed: boolean }> | null;
+  schedulingEnabled: boolean; schedulingSlots: Record<string, boolean> | null;
+};
 
-  if (!withFlag.error && withFlag.data) {
-    return {
-      isOpen: Boolean(withFlag.data.is_open),
-      pixDinamicoAtivo: Boolean(
-        (withFlag.data as { pix_dinamico_ativo?: boolean })
-          .pix_dinamico_ativo
-      ),
-    };
+// "not-found" (slug sem loja) é diferente de "error" (rede/banco): o
+// primeiro mostra "loja não encontrada", o segundo nunca finge outra loja.
+type FetchStoreResult =
+  | { status: "ok"; settings: PublicStoreSettings }
+  | { status: "not-found" }
+  | { status: "error" };
+
+async function fetchStoreSettings(slug: string): Promise<FetchStoreResult> {
+  const base =
+    "store_id,is_open,pix_dinamico_ativo,prep_minutes,accepts_cash,accepts_card_on_delivery,pix_key,opening_hours,scheduling_enabled,scheduling_slots";
+  const identity =
+    "slug,name,whatsapp,logo_url,cover_url,primary_color,secondary_color,background_color,font_family";
+  const query = (columns: string) =>
+    supabase.from("public_store_status").select(columns).eq("slug", slug).maybeSingle();
+
+  let { data, error } = await query(`${base},${identity}`);
+  if (error?.code === "PGRST116") return { status: "not-found" };
+  if (error) {
+    // A identidade pode não existir na view de algum ambiente: tenta só a
+    // base antes de declarar erro (sem dado, a Maré mantém o visual atual).
+    const retry = await query(base);
+    data = retry.data;
+    error = retry.error;
   }
+  if (error?.code === "PGRST116") return { status: "not-found" };
+  if (error) return { status: "error" };
+  if (!data) return { status: "not-found" };
 
-  const legacy = await supabase
-    .from("store_settings")
-    .select("is_open")
-    .eq("id", 1)
-    .single();
-
-  if (legacy.error || !legacy.data) return null;
-
+  const row = data as Record<string, any>;
   return {
-    isOpen: Boolean(legacy.data.is_open),
-    pixDinamicoAtivo: false,
+    status: "ok",
+    settings: {
+      storeId: row.store_id ?? null,
+      slug,
+      name: row.name ?? null,
+      whatsapp: normalizeWhatsapp(row.whatsapp),
+      logoUrl: row.logo_url ?? null,
+      coverUrl: row.cover_url ?? null,
+      primaryColor: row.primary_color ?? null,
+      secondaryColor: row.secondary_color ?? null,
+      backgroundColor: row.background_color ?? null,
+      fontFamily: row.font_family ?? null,
+      isOpen: Boolean(row.is_open), pixDinamicoAtivo: Boolean(row.pix_dinamico_ativo),
+      prepMinutes: Number(row.prep_minutes ?? 40),
+      acceptsCash: row.accepts_cash ?? true,
+      acceptsCardOnDelivery: row.accepts_card_on_delivery ?? true,
+      pixKey: row.pix_key ?? null, openingHours: row.opening_hours ?? null,
+      schedulingEnabled: Boolean(row.scheduling_enabled), schedulingSlots: row.scheduling_slots ?? null,
+    },
   };
+}
+
+async function fetchStoreSettingsOrNull(slug: string): Promise<PublicStoreSettings | null> {
+  const result = await fetchStoreSettings(slug);
+  return result.status === "ok" ? result.settings : null;
+}
+
+// Veste o cardápio com a identidade da loja (cores/fundo/fonte/logo da aba).
+// Sem dado no banco, nada muda: o padrão do CSS é o visual atual da Maré.
+function applyStoreIdentity(settings: PublicStoreSettings) {
+  const root = document.documentElement.style;
+  const hex = (value: string | null) =>
+    value && /^#[0-9a-fA-F]{6}$/.test(value.trim()) ? value.trim() : null;
+  const primary = hex(settings.primaryColor);
+  const secondary = hex(settings.secondaryColor);
+  const background = hex(settings.backgroundColor);
+
+  if (primary) {
+    root.setProperty("--loja-primary", primary);
+    root.setProperty("--loja-soft", `color-mix(in srgb, ${primary} 10%, white)`);
+    root.setProperty("--loja-border", `color-mix(in srgb, ${primary} 28%, white)`);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", primary);
+  }
+  if (secondary) root.setProperty("--loja-secondary", secondary);
+  if (background) {
+    root.setProperty("--loja-bg", background);
+    document.documentElement.style.background = background;
+    document.body.style.background = background;
+  }
+  if (settings.fontFamily?.trim()) {
+    root.setProperty("--loja-font", `"${settings.fontFamily.trim()}", sans-serif`);
+  }
+  if (settings.logoUrl) {
+    document
+      .querySelector('link[rel="icon"]')
+      ?.setAttribute("href", settings.logoUrl);
+  }
+}
+export function todayHoursLabel(hours: PublicStoreSettings["openingHours"]): string | null {
+  if (!hours) return null;
+  const key = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"][new Date().getDay()];
+  const d = hours[key]; if (!d) return null;
+  return d.closed ? "Fechado hoje" : `Hoje ${d.open} às ${d.close}`;
 }
 
 type DynamicPixResponse = {
@@ -976,20 +1134,32 @@ function parseDynamicPixResponse(
 async function requestDynamicPix(
   orderId: number,
   amount: number,
-  payerEmail: string
+  payerEmail: string,
+  storeId?: string | null
 ): Promise<DynamicPixResponse> {
   const { data, error } = await supabase.functions.invoke(
     "mercadopago-pix",
     {
       body: {
         order_id: orderId,
+        store_id: storeId ?? undefined,
         amount,
         payer_email: payerEmail.trim(),
       },
     }
   );
 
-  if (error) throw error;
+  if (error) {
+    // 409 = loja sem Mercado Pago conectado: mensagem clara, e o
+    // cardápio mantém a saída do Pix manual no mesmo pedido.
+    const status = (error as { context?: Response }).context?.status;
+    if (status === 409) {
+      throw new Error(
+        "A loja ainda não conectou o Mercado Pago, então o Pix automático não está ativo. Use o Pix manual."
+      );
+    }
+    throw error;
+  }
 
   const parsed = parseDynamicPixResponse(
     data as Record<string, unknown> | null
@@ -1047,13 +1217,26 @@ function loadMercadoPagoSdk(): Promise<void> {
   return mercadoPagoSdkPromise;
 }
 
-async function fetchCardPublicKey(): Promise<string> {
-  const { data, error } = await supabase.functions.invoke(
-    "mercadopago-public-config",
-    { method: "GET" }
+async function fetchCardPublicKey(storeId?: string | null): Promise<string> {
+  if (!storeId) throw new Error("Loja sem conta Mercado Pago conectada.");
+  const response = await fetch(
+    `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/mercadopago-public-config?store_id=${encodeURIComponent(storeId)}`,
+    {
+      headers: {
+        apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+      },
+    }
   );
-  if (error || !data?.public_key) {
-    throw new Error("Loja sem conta Mercado Pago conectada.");
+  const data = await response.json().catch(() => null);
+  if (response.status === 409) {
+    // Sem conexão MP o cartão nem acende; o Pix (manual) continua.
+    throw new Error(
+      "Cartão online indisponível: a loja ainda não conectou o Mercado Pago. Você pode pagar com Pix."
+    );
+  }
+  if (!response.ok || !data?.public_key) {
+    throw new Error("Pagamento com cartão indisponível agora. Você pode pagar com Pix.");
   }
   return String(data.public_key);
 }
@@ -1066,13 +1249,15 @@ type CardPaymentResult = {
 async function requestCardPayment(
   orderId: number,
   paymentType: "credit_card" | "debit_card",
-  data: CardFormData
+  data: CardFormData,
+  storeId?: string | null
 ): Promise<CardPaymentResult> {
   const { data: result, error } = await supabase.functions.invoke(
     "mercadopago-card",
     {
       body: {
         order_id: orderId,
+        store_id: storeId ?? undefined,
         token: data.token,
         payment_method_id: data.paymentMethodId,
         payment_type: paymentType,
@@ -1087,7 +1272,12 @@ async function requestCardPayment(
     }
   );
   if (error || !result?.status) {
-    throw new Error("Não conseguimos processar o cartão agora.");
+    const status = (error as { context?: Response } | null)?.context?.status;
+    throw new Error(
+      status === 409
+        ? "Cartão online indisponível: a loja ainda não conectou o Mercado Pago. Pague com Pix."
+        : "Não conseguimos processar o cartão agora."
+    );
   }
   return {
     status: result.status,
@@ -1150,12 +1340,19 @@ async function fetchPaymentStatus(orderId: number): Promise<{
   };
 }
 
-function clearPendingOrder() {
-  localStorage.removeItem(MARE_PENDING_ORDER_KEY);
+function clearPendingOrder(slug: string) {
+  localStorage.removeItem(pendingOrderKey(slug));
 }
 
-function createPixPayload(amount: number, orderId: number) {
-  const pixKey = "+5521966836434";
+function createPixPayload(
+  amount: number,
+  orderId: number,
+  configuredKey?: string | null,
+  slug: string = LOJA_PADRAO_SLUG
+) {
+  const pixKey =
+    configuredKey?.trim() ||
+    (slug === LOJA_PADRAO_SLUG ? "+5521966836434" : "");
 
 
   const merchantAccountInformation =
@@ -1208,6 +1405,10 @@ function Cart({
   storeOpen,
   pixDinamicoAtivo,
   storeSettingsLoaded,
+  storeSettings,
+  storeSlug,
+  storeName,
+  whatsappNumber,
 }: {
   items: CartItem[];
   onClose: () => void;
@@ -1216,6 +1417,10 @@ function Cart({
   storeOpen: boolean;
   pixDinamicoAtivo: boolean;
   storeSettingsLoaded: boolean;
+  storeSettings: PublicStoreSettings | null;
+  storeSlug: string;
+  storeName: string;
+  whatsappNumber: string | null;
 }) {
   const [method, setMethod] = useState<"delivery" | "pickup">(
     "delivery"
@@ -1246,6 +1451,7 @@ function Cart({
 
   const [fields, setFields] = useState({
     name: "",
+    whatsapp: "",
     email: "",
     address: "",
     number: "",
@@ -1260,7 +1466,7 @@ function Cart({
     let cancelled = false;
 
     const restorePendingPixOrder = async () => {
-      const saved = getPendingOrder();
+      const saved = getPendingOrder(storeSlug);
       if (!saved) return;
 
       const savedOrderId = Number(saved.orderId);
@@ -1274,7 +1480,7 @@ function Cart({
         if (cancelled) return;
 
         if (status?.paymentStatus === "paid") {
-          clearPendingOrder();
+          clearPendingOrder(storeSlug);
           setPixPayment({
             orderId: savedOrderId,
             total: savedTotal,
@@ -1319,15 +1525,12 @@ function Cart({
       if (cancelled) return;
 
       if (error || !savedOrder) {
-        clearPendingOrder();
+        clearPendingOrder(storeSlug);
         return;
       }
 
       const savedTotal = Number(savedOrder.total || 0);
-      const savedPayload = createPixPayload(
-        savedTotal,
-        Number(savedOrder.id)
-      );
+      const savedPayload = createPixPayload(savedTotal, Number(savedOrder.id), storeSettings?.pixKey, storeSlug);
 
       setFields((current) => ({
         ...current,
@@ -1399,7 +1602,7 @@ function Cart({
       if (cancelled || !status) return;
 
       if (status.paymentStatus === "paid") {
-        clearPendingOrder();
+        clearPendingOrder(storeSlug);
         setPixPayment((current) =>
           current && current.orderId === orderId
             ? { ...current, status: "confirmed" }
@@ -1450,7 +1653,50 @@ function Cart({
   const deliveryFee =
     method === "delivery" ? getDeliveryFee(fields.district) : 0;
 
-  const total = subtotal + deliveryFee;
+  const [couponCode, setCouponCode] = useState("");
+  const [couponDiscount, setCouponDiscount] = useState(0);
+  const [couponMessage, setCouponMessage] = useState("");
+  const [scheduledFor, setScheduledFor] = useState("");
+  const scheduleOptions = (() => {
+    if (!storeSettings?.schedulingEnabled) return [] as { value: string; label: string }[];
+    const keys = ["dom","seg","ter","qua","qui","sex","sab"];
+    const out: { value: string; label: string }[] = [];
+    for (let d = 0; d < 7 && out.length < 24; d++) {
+      const day = new Date(); day.setDate(day.getDate() + d);
+      const key = keys[day.getDay()];
+      if (storeSettings.schedulingSlots?.[key] === false) continue;
+      const hours = storeSettings.openingHours?.[key];
+      if (hours?.closed) continue;
+      const [oh] = (hours?.open ?? "10:00").split(":").map(Number);
+      const [ch] = (hours?.close ?? "19:00").split(":").map(Number);
+      for (let h = oh; h <= ch && out.length < 24; h++) {
+        const when = new Date(day); when.setHours(h, 0, 0, 0);
+        if (when.getTime() <= Date.now() + 30 * 60000) continue;
+        out.push({ value: when.toISOString(), label: when.toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) });
+      }
+    }
+    return out;
+  })();
+
+  const applyCoupon = async () => {
+    setCouponMessage("");
+    setCouponDiscount(0);
+    if (!couponCode.trim()) return;
+    const { data, error } = await supabase.rpc("validate_coupon", {
+      p_store_slug: storeSlug,
+      p_code: couponCode.trim(),
+      p_subtotal: subtotal,
+      p_whatsapp: fields.whatsapp || null,
+    });
+    if (error) {
+      setCouponMessage("Cupom inválido ou não vale para este pedido.");
+      return;
+    }
+    setCouponDiscount(Number((data as { discount?: number })?.discount || 0));
+    setCouponMessage("Cupom aplicado! 🎉");
+  };
+
+  const total = Math.max(subtotal - couponDiscount, 0) + deliveryFee;
 
   const updateField = (name: string, value: string) =>
     setFields((current) => ({
@@ -1483,9 +1729,11 @@ function Cart({
       return;
     }
 
-    const whatsappWindow = window.open("about:blank", "_blank");
+    const whatsappWindow = whatsappNumber
+      ? window.open("about:blank", "_blank")
+      : null;
 
-    if (!whatsappWindow) {
+    if (whatsappNumber && !whatsappWindow) {
       alert("Permita a abertura de nova janela para continuar pelo WhatsApp.");
       return;
     }
@@ -1493,18 +1741,16 @@ function Cart({
     setReceiptUploading(true);
 
     try {
+      if (!storeSettings?.storeId) {
+        whatsappWindow?.close();
+        alert("Não consegui identificar a loja. Recarregue a página e tente de novo.");
+        return;
+      }
       const originalExtension = receiptFile.name.split(".").pop() || "jpg";
       const safeExtension = originalExtension.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-      const filePath = `receipts/${pixPayment.orderId}/${Date.now()}-${Math.random()
+      const filePath = `${storeSettings.storeId}/receipts/${pixPayment.orderId}/${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}.${safeExtension}`;
-
-const { data: authData } = await supabase.auth.getSession();
-
-console.log("Sessão no upload:", {
-  temSessao: !!authData.session,
-  role: authData.session?.user?.role ?? "anon",
-});
 
       const { error: uploadError } = await supabase.storage
         .from("order-receipts")
@@ -1516,54 +1762,32 @@ console.log("Sessão no upload:", {
 
       if (uploadError) {
         console.error("ERRO AO ENVIAR COMPROVANTE:", uploadError);
-        whatsappWindow.close();
+        whatsappWindow?.close();
         alert(
           "Não foi possível enviar o comprovante. Tente novamente. Se o problema continuar, avise a loja."
         );
         return;
       }
 
-const { data: listData, error: listError } = await supabase.storage
-  .from("order-receipts")
-  .list(filePath.substring(0, filePath.lastIndexOf("/")));
-
-console.log("Teste de leitura:", {
-  caminhoTestado: filePath,
-  arquivosEncontrados: listData?.map((f) => f.name),
-  erro: listError?.message,
-});
-
-
-
-      const { data: signedUrlData, error: signedUrlError } =
-        await supabase.functions.invoke("gerar-link-comprovante", {
-          body: { filePath },
-        });
-
-      console.log("Teste link assinado:", {
-        filePath,
-        signedUrl: signedUrlData?.signedUrl ? "Gerado" : "Não gerado",
-        erro: signedUrlError?.message ?? signedUrlData?.error,
+      // Anexa ao pedido no servidor: o comprovante fica privado e a loja
+      // abre pelo painel com link assinado (nada de link público no WhatsApp).
+      const { error: attachError } = await supabase.rpc("attach_order_receipt", {
+        p_order_id: pixPayment.orderId,
+        p_path: filePath,
       });
 
-      if (signedUrlError || !signedUrlData?.signedUrl) {
-        console.error("ERRO AO GERAR LINK DO COMPROVANTE:", {
-          erro: signedUrlError?.message,
-          resposta: signedUrlData,
-        });
-        whatsappWindow.close();
+      if (attachError) {
+        console.error("ERRO AO ANEXAR COMPROVANTE:", attachError);
+        whatsappWindow?.close();
         alert(
-          "O comprovante foi enviado, mas não foi possível gerar o link de visualização. Tente confirmar novamente ou avise a loja."
+          "O comprovante foi enviado, mas não foi possível anexar ao pedido. Tente confirmar novamente ou avise a loja."
         );
         return;
       }
 
-     
-
-
 const emoji = (code: number) => String.fromCodePoint(code);
 
-const message = `Olá! ${emoji(0x1F49A)} Fiz o pagamento via Pix do meu pedido na Maré de Doçuras.
+const message = `Olá! ${emoji(0x1F49A)} Fiz o pagamento via Pix do meu pedido na ${storeName}.
 
 ${emoji(0x1F4CB)} PEDIDO #${pixPayment.orderId}
 ${emoji(0x1F4B0)} VALOR: ${money(pixPayment.total)}
@@ -1573,23 +1797,22 @@ ${emoji(0x1F4E6)} Forma de recebimento: ${
   method === "delivery" ? "Entrega" : "Retirada"
 }
 
-${emoji(0x1F9FE)} Comprovante do Pix (link válido por 24 horas):
-${signedUrlData.signedUrl}
+${emoji(0x1F9FE)} Comprovante do Pix enviado e anexado ao pedido no painel da loja.
 
 Gostaria de confirmar o pagamento e o pedido. Obrigado! ${emoji(0x1F49A)}`;
 
 
+if (whatsappWindow && whatsappNumber) {
+        whatsappWindow.location.href = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
+          message
+        )}`;
+      } else {
+        alert("Comprovante enviado! Seu pedido já está com a loja.");
+      }
 
-
-     const WHATSAPP_NUMBER = "5521966836434";
-
-whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
-  message
-)}`;
-
-      clearPendingOrder();
+      clearPendingOrder(storeSlug);
     } catch (error) {
-      whatsappWindow.close();
+      whatsappWindow?.close();
       console.error("ERRO INESPERADO AO ENVIAR COMPROVANTE:", error);
       alert("Ocorreu um erro ao enviar o comprovante. Tente novamente.");
     } finally {
@@ -1634,7 +1857,7 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
   };
 
   const cancelPendingPix = () => {
-    clearPendingOrder();
+    clearPendingOrder(storeSlug);
     setPixPayment(null);
     setReceiptFile(null);
     setPixCopied(false);
@@ -1677,10 +1900,11 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
       const dynamicPix = await requestDynamicPix(
         orderId,
         orderTotal,
-        payerEmail
+        payerEmail,
+        storeSettings?.storeId
       );
 
-      savePendingOrder(orderId, {
+      savePendingOrder(storeSlug, orderId, {
         dynamic: true,
         total: orderTotal,
         payerEmail,
@@ -1708,7 +1932,7 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
               ...current,
               status: "error",
               errorMessage:
-                "Não conseguimos gerar o Pix agora. Tente de novo ou fale com a loja pelo WhatsApp.",
+                "Não conseguimos gerar o Pix automático agora. Toque em \"Não consegui pagar\" para usar o Pix manual no mesmo pedido, ou tente gerar de novo.",
             }
           : current
       );
@@ -1719,31 +1943,32 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
   const useManualPixReserve = () => {
     if (!pixPayment) return;
 
-    savePendingOrder(pixPayment.orderId);
+    savePendingOrder(storeSlug, pixPayment.orderId);
     setPixCopied(false);
     setPixPayment({
       orderId: pixPayment.orderId,
       total: pixPayment.total,
-      payload: createPixPayload(pixPayment.total, pixPayment.orderId),
+      payload: createPixPayload(pixPayment.total, pixPayment.orderId, storeSettings?.pixKey, storeSlug),
     });
   };
 
   const openWhatsAppAfterDynamicPix = () => {
-    if (!pixPayment) return;
+    if (!pixPayment || !whatsappNumber) return;
 
-    const message = `Olá! Fiz o pagamento via Pix do meu pedido na Maré de Doçuras.\n\nPEDIDO #${pixPayment.orderId}\nVALOR: ${money(pixPayment.total)}\nNome: ${fields.name}\nForma de recebimento: ${
+    const message = `Olá! Fiz o pagamento via Pix do meu pedido na ${storeName}.\n\nPEDIDO #${pixPayment.orderId}\nVALOR: ${money(pixPayment.total)}\nNome: ${fields.name}\nForma de recebimento: ${
       method === "delivery" ? "Entrega" : "Retirada"
     }\n\nPagamento confirmado na tela. Aguardo a confirmação do pedido. Obrigado!`;
 
     window.open(
-      `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`,
+      `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`,
       "_blank",
       "noopener,noreferrer"
     );
   };
 
-  // Cria pedido + itens no banco. Usado pelo Pix, WhatsApp e cartão.
-  const insertOrderRecord = async (): Promise<{ id: number } | null> => {
+  // Cria o pedido pela função segura no servidor: total recalculado lá,
+  // cupom validado lá, cliente gravado por loja+WhatsApp.
+  const insertOrderRecord = async (): Promise<{ id: number; total: number } | null> => {
     const addressText =
       method === "delivery"
         ? `${fields.address}, ${fields.number}${
@@ -1755,73 +1980,43 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
           }`
         : "Retirada";
 
-    const { data: order, error: orderError } = await supabase
-      .from("orders")
-      .insert({
-        customer_name: fields.name.trim(),
-        customer_phone: "",
-        order_type: method,
-        status: "new",
-        total,
-        payment_method: paymentMethodLabels[paymentMethod],
-        address: addressText,
-      })
-      .select("id")
-      .single();
-
-    if (orderError || !order) {
-      console.error("ERRO AO CRIAR PEDIDO:", orderError);
-      alert("Não foi possível registrar o pedido. Tente novamente.");
-      return null;
-    }
-
-    const orderItems = items.map((item) => {
-      const unitPrice =
-        getProductBasePrice(item.product) +
-        (item.flavor?.price || 0) +
-        item.addOns.reduce((sum, addOn) => sum + addOn.price, 0);
-
-      const options = [
-        item.flavor?.name ? `Sabor: ${item.flavor.name}` : "",
-        item.addOns.length
-          ? `Adicionais: ${item.addOns
-              .map((a) => a.name)
-              .join(", ")}`
-          : "",
-        item.product.promo_active &&
-        item.product.promo_price !== null
-          ? `Promoção: de ${money(
-              item.product.price
-            )} por ${money(item.product.promo_price)}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" — ");
-
-      return {
-        order_id: order.id,
+    const { data, error } = await supabase.rpc("create_order_secure", {
+      p_store_slug: storeSlug,
+      p_items: items.map((item) => ({
         product_id: item.product.id,
-        product_name: item.product.name,
         quantity: item.quantity,
-        unit_price: unitPrice,
-        options,
-        subtotal: unitPrice * item.quantity,
-      };
+        options: [
+          ...(item.flavor?.name ? [{ name: item.flavor.name }] : []),
+          ...item.addOns.map((a) => ({ name: a.name })),
+        ],
+      })),
+      p_customer_name: fields.name.trim(),
+      p_customer_whatsapp: fields.whatsapp.trim(),
+      p_coupon_code: couponCode.trim() || null,
+      p_order_type: method,
+      p_payment_method: paymentMethodLabels[paymentMethod],
+      p_address: addressText,
+      p_delivery_area: method === "delivery" ? fields.district : null,
+      p_client_total: total,
+      p_scheduled_for: scheduledFor || null,
     });
 
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .insert(orderItems);
-
-    if (itemsError) {
-      console.error("ERRO AO SALVAR ITENS DO PEDIDO:", itemsError);
+    if (error || !data) {
+      console.error("ERRO AO CRIAR PEDIDO:", error);
       alert(
-        "O pedido foi criado, mas não conseguimos salvar os itens. Tente novamente."
+        error?.message?.includes("cupom")
+          ? "Esse cupom não vale para este pedido. Confira e tente de novo."
+          : error?.message?.includes("agendamento") || error?.message?.includes("horario_")
+          ? "Esse horário não está liberado pela loja. Escolha outro ou peça para o quanto antes."
+          : error?.message?.includes("whatsapp")
+          ? "Confira seu WhatsApp com DDD e tente de novo."
+          : "Não foi possível registrar o pedido. Tente novamente."
       );
       return null;
     }
 
-    return { id: Number(order.id) };
+    const result = data as { order_id: number; total: number };
+    return { id: Number(result.order_id), total: Number(result.total) };
   };
 
   const finishOrder = async () => {
@@ -1829,6 +2024,24 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
 
     if (!fields.name.trim()) {
       document.getElementById("customer-name")?.focus();
+      return;
+    }
+
+    if (fields.whatsapp.replace(/\D/g, "").length < 10) {
+      document.getElementById("customer-whatsapp")?.focus();
+      alert("Informe seu WhatsApp com DDD para a loja te chamar.");
+      return;
+    }
+
+    if (
+      paymentMethod === "pix" &&
+      !pixDinamicoAtivo &&
+      storeSlug !== LOJA_PADRAO_SLUG &&
+      !storeSettings?.pixKey?.trim()
+    ) {
+      alert(
+        "Esta loja ainda não cadastrou a chave Pix para pagamento manual. Escolha outra forma de pagamento ou fale com a loja."
+      );
       return;
     }
 
@@ -1856,7 +2069,7 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
       return;
     }
 
-    const currentStoreStatus = await fetchStoreSettings();
+    const currentStoreStatus = await fetchStoreSettingsOrNull(storeSlug);
 
     if (!currentStoreStatus?.isOpen) {
       alert(
@@ -1882,7 +2095,7 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
         const orderId = Number(order.id);
         const payerEmail = fields.email.trim();
 
-        savePendingOrder(orderId, {
+        savePendingOrder(storeSlug, orderId, {
           dynamic: true,
           total,
           payerEmail,
@@ -1902,10 +2115,11 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
           const dynamicPix = await requestDynamicPix(
             orderId,
             total,
-            payerEmail
+            payerEmail,
+            currentStoreStatus?.storeId ?? storeSettings?.storeId
           );
 
-          savePendingOrder(orderId, {
+          savePendingOrder(storeSlug, orderId, {
             dynamic: true,
             total,
             payerEmail,
@@ -1938,16 +2152,16 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
             payerEmail,
             status: "error",
             errorMessage:
-              "Não conseguimos gerar o Pix agora. Tente gerar de novo ou use a opção Não consegui pagar.",
+              "Não conseguimos gerar o Pix automático agora. Use a opção \"Não consegui pagar\" para pagar com o Pix manual no mesmo pedido.",
           });
         }
 
         return;
       }
 
-      savePendingOrder(Number(order.id));
+      savePendingOrder(storeSlug, Number(order.id));
 
-      const payload = createPixPayload(total, Number(order.id));
+      const payload = createPixPayload(total, Number(order.id), storeSettings?.pixKey, storeSlug);
 
       setPixPayment({
         orderId: Number(order.id),
@@ -2001,7 +2215,7 @@ whatsappWindow.location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeUR
         ? `\nEntrega: ${money(deliveryFee)}`
         : `\nEntrega: ${money(0)}`;
 
-    const message = `Olá! Gostaria de fazer um pedido na Maré de Doçuras.
+    const message = `Olá! Gostaria de fazer um pedido na ${storeName}.
 
 PEDIDO #${order.id}
 
@@ -2023,7 +2237,7 @@ Aguardo a confirmação da disponibilidade${
     }.`;
 
     window.open(
-      `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+      `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
         message
       )}`,
       "_blank",
@@ -2041,21 +2255,23 @@ Aguardo a confirmação da disponibilidade${
     if (!cardCheckoutActive || cardPublicKey) return;
     let cancelled = false;
     setCardConfigError("");
-    fetchCardPublicKey()
+    fetchCardPublicKey(storeSettings?.storeId)
       .then((key) => {
         if (!cancelled) setCardPublicKey(key);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setCardConfigError(
-            "Pagamento com cartão indisponível agora. Você pode pagar com Pix."
+            err instanceof Error && err.message
+              ? err.message
+              : "Pagamento com cartão indisponível agora. Você pode pagar com Pix."
           );
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [cardCheckoutActive, cardPublicKey]);
+  }, [cardCheckoutActive, cardPublicKey, storeSettings?.storeId]);
 
   // Monta o CardForm (campos seguros do Mercado Pago). Remonta se o total
   // mudar, para o valor cobrado acompanhar o pedido.
@@ -2119,10 +2335,12 @@ Aguardo a confirmação da disponibilidade${
         });
         cardFormRef.current = form;
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setCardConfigError(
-            "Pagamento com cartão indisponível agora. Você pode pagar com Pix."
+            err instanceof Error && err.message
+              ? err.message
+              : "Pagamento com cartão indisponível agora. Você pode pagar com Pix."
           );
         }
       });
@@ -2138,6 +2356,11 @@ Aguardo a confirmação da disponibilidade${
     if (!items.length) return false;
     if (!fields.name.trim()) {
       document.getElementById("customer-name")?.focus();
+      return false;
+    }
+    if (fields.whatsapp.replace(/\D/g, "").length < 10) {
+      document.getElementById("customer-whatsapp")?.focus();
+      alert("Informe seu WhatsApp com DDD para a loja te chamar.");
       return false;
     }
     if (
@@ -2164,7 +2387,7 @@ Aguardo a confirmação da disponibilidade${
     if (cardPaying || !cardFormRef.current) return;
     if (!validateCheckoutBasics()) return;
 
-    const currentStoreStatus = await fetchStoreSettings();
+    const currentStoreStatus = await fetchStoreSettingsOrNull(storeSlug);
     if (!currentStoreStatus?.isOpen) {
       alert("A loja está fechada no momento. Tente novamente mais tarde.");
       return;
@@ -2197,7 +2420,8 @@ Aguardo a confirmação da disponibilidade${
       const result = await requestCardPayment(
         orderId,
         paymentMethod === "debit_card" ? "debit_card" : "credit_card",
-        data
+        data,
+        storeSettings?.storeId
       );
 
       if (result.status === "approved") {
@@ -2271,7 +2495,7 @@ Aguardo a confirmação da disponibilidade${
       fields.email.trim() || `pedido-${orderId}@maximomenu.com.br`;
     setCardResult(null);
     setPaymentMethod("pix");
-    savePendingOrder(orderId, {
+    savePendingOrder(storeSlug, orderId, {
       dynamic: true,
       total,
       payerEmail,
@@ -2286,8 +2510,8 @@ Aguardo a confirmação da disponibilidade${
       payerEmail,
     });
     try {
-      const dynamicPix = await requestDynamicPix(orderId, total, payerEmail);
-      savePendingOrder(orderId, {
+      const dynamicPix = await requestDynamicPix(orderId, total, payerEmail, storeSettings?.storeId);
+      savePendingOrder(storeSlug, orderId, {
         dynamic: true,
         total,
         payerEmail,
@@ -2314,18 +2538,18 @@ Aguardo a confirmação da disponibilidade${
         payerEmail,
         status: "error",
         errorMessage:
-          "Não conseguimos gerar o Pix agora. Tente gerar de novo ou use a opção Não consegui pagar.",
+          "Não conseguimos gerar o Pix automático agora. Use a opção \"Não consegui pagar\" para pagar com o Pix manual no mesmo pedido.",
       });
     }
   };
 
   const openWhatsAppAfterCard = () => {
-    if (!cardResult) return;
-    const message = `Olá! Fiz o pagamento via cartão do meu pedido na Maré de Doçuras.\n\nPEDIDO #${cardResult.orderId}\nVALOR: ${money(cardResult.total)}\nNome: ${fields.name}\nForma de recebimento: ${
+    if (!cardResult || !whatsappNumber) return;
+    const message = `Olá! Fiz o pagamento via cartão do meu pedido na ${storeName}.\n\nPEDIDO #${cardResult.orderId}\nVALOR: ${money(cardResult.total)}\nNome: ${fields.name}\nForma de recebimento: ${
       method === "delivery" ? "Entrega" : "Retirada"
     }\n\nPagamento confirmado na tela. Aguardo a confirmação do pedido. Obrigado!`;
     window.open(
-      `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`,
+      `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`,
       "_blank",
       "noopener,noreferrer"
     );
@@ -2336,10 +2560,10 @@ Aguardo a confirmação da disponibilidade${
     const pending = cardResult.status === "pending";
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
-        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[#FFF9F2] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
+        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[var(--loja-bg)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
           <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
             <div>
-              <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#079FA6]">
+              <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">
                 Pagamento via cartão
               </p>
               <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
@@ -2356,17 +2580,17 @@ Aguardo a confirmação da disponibilidade${
           </div>
 
           <div className="space-y-2 p-2 sm:space-y-4 sm:p-5">
-            <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
-              <span className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#078E95]">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
+              <span className="text-[11px] font-extrabold uppercase tracking-[.1em] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
                 Valor exato do pedido
               </span>
-              <strong className="mt-0.5 block text-xl text-[#079FA6] sm:text-2xl">
+              <strong className="mt-0.5 block text-xl text-[var(--loja-secondary)] sm:text-2xl">
                 {money(cardResult.total)}
               </strong>
             </div>
 
             {approved ? (
-              <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] p-6 text-center sm:rounded-2xl">
+              <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-6 text-center sm:rounded-2xl">
                 <p className="text-3xl">✅</p>
                 <h3 className="mt-2 font-display text-2xl font-semibold text-[#3F3530]">
                   Pagamento confirmado!
@@ -2374,6 +2598,7 @@ Aguardo a confirmação da disponibilidade${
                 <p className="mt-1 text-sm text-[#6E5D55]">
                   {cardResult.message}
                 </p>
+                {whatsappNumber && (
                 <button
                   type="button"
                   onClick={openWhatsAppAfterCard}
@@ -2382,6 +2607,7 @@ Aguardo a confirmação da disponibilidade${
                   <Icon name="whatsapp" />
                   Avisar a loja no WhatsApp
                 </button>
+                )}
               </div>
             ) : (
               <div
@@ -2408,7 +2634,7 @@ Aguardo a confirmação da disponibilidade${
                     <button
                       type="button"
                       onClick={() => setCardResult(null)}
-                      className="mt-3 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[#078c92]"
+                      className="mt-3 flex w-full items-center justify-center rounded-full bg-[var(--loja-secondary)] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
                     >
                       Tentar outro cartão
                     </button>
@@ -2452,10 +2678,10 @@ Aguardo a confirmação da disponibilidade${
 
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
-        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[#FFF9F2] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
+        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[var(--loja-bg)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
           <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
             <div>
-              <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#079FA6]">
+              <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">
                 Pagamento via Pix
               </p>
               <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
@@ -2473,12 +2699,12 @@ Aguardo a confirmação da disponibilidade${
           </div>
 
           <div className="space-y-2 p-2 sm:space-y-4 sm:p-5">
-            <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
-              <span className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#078E95]">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
+              <span className="text-[11px] font-extrabold uppercase tracking-[.1em] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
                 Valor exato do pedido
               </span>
 
-              <strong className="mt-0.5 block text-xl text-[#079FA6] sm:text-2xl">
+              <strong className="mt-0.5 block text-xl text-[var(--loja-secondary)] sm:text-2xl">
                 {money(pixPayment.total)}
               </strong>
             </div>
@@ -2501,14 +2727,14 @@ Aguardo a confirmação da disponibilidade${
                 </h3>
 
                 <div className="mt-2 text-center">
-                  <p className="text-[10px] leading-snug text-[#817168] sm:text-xs">
+                  <p className="text-[11px] leading-snug text-[#817168] sm:text-xs">
                     Escaneie o QR Code pelo aplicativo do seu banco ou
                     copie o Pix abaixo. Assim que o pagamento cair, esta
                     tela confirma sozinha — sem comprovante.
                   </p>
 
                   {remainingMs !== null && (
-                    <p className="mt-2 text-xs font-extrabold text-[#E85E69]">
+                    <p className="mt-2 text-xs font-extrabold text-[var(--loja-primary)]">
                       Este Pix expira em {formatCountdown(remainingMs)}
                     </p>
                   )}
@@ -2528,7 +2754,7 @@ Aguardo a confirmação da disponibilidade${
                   <button
                     type="button"
                     onClick={copyPix}
-                    className="mx-auto mt-2 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[#078c92] sm:mt-3 sm:py-3 sm:text-sm"
+                    className="mx-auto mt-2 flex w-full items-center justify-center rounded-full bg-[var(--loja-secondary)] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)] sm:mt-3 sm:py-3 sm:text-sm"
                   >
                     {pixCopied
                       ? "✅ Pix copia e cola copiado!"
@@ -2537,7 +2763,7 @@ Aguardo a confirmação da disponibilidade${
                   {pixCopied && (
                     <p
                       role="status"
-                      className="mt-1.5 text-center text-[11px] font-bold text-[#078E95]"
+                      className="mt-1.5 text-center text-[11px] font-bold text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
                     >
                       Pix copiado para a área de transferência.
                     </p>
@@ -2545,7 +2771,7 @@ Aguardo a confirmação da disponibilidade${
 
                   <p
                     role="status"
-                    className="mt-3 text-center text-xs font-bold text-[#078E95]"
+                    className="mt-3 text-center text-xs font-bold text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
                   >
                     Aguardando pagamento…
                   </p>
@@ -2554,7 +2780,7 @@ Aguardo a confirmação da disponibilidade${
             )}
 
             {pixPayment.status === "confirmed" && (
-              <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] p-6 text-center sm:rounded-2xl">
+              <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-6 text-center sm:rounded-2xl">
                 <p className="text-3xl">✅</p>
                 <h3 className="mt-2 font-display text-2xl font-semibold text-[#3F3530]">
                   Pagamento confirmado!
@@ -2564,6 +2790,7 @@ Aguardo a confirmação da disponibilidade${
                   pedido #{pixPayment.orderId} já está com a loja.
                 </p>
 
+                {whatsappNumber && (
                 <button
                   type="button"
                   onClick={openWhatsAppAfterDynamicPix}
@@ -2572,6 +2799,7 @@ Aguardo a confirmação da disponibilidade${
                   <Icon name="whatsapp" />
                   Avisar a loja no WhatsApp
                 </button>
+                )}
               </div>
             )}
 
@@ -2591,7 +2819,7 @@ Aguardo a confirmação da disponibilidade${
                 <button
                   type="button"
                   onClick={() => void regenerateDynamicPix()}
-                  className="mt-3 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[#078c92]"
+                  className="mt-3 flex w-full items-center justify-center rounded-full bg-[var(--loja-secondary)] px-4 py-2.5 text-[13px] font-extrabold text-white transition hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
                 >
                   Gerar novo Pix
                 </button>
@@ -2646,10 +2874,10 @@ Aguardo a confirmação da disponibilidade${
 
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
-        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[#FFF9F2] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
+        <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[var(--loja-bg)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
           <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
             <div>
-              <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#079FA6]">
+              <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">
                 Pagamento via Pix
               </p>
               <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
@@ -2667,12 +2895,12 @@ Aguardo a confirmação da disponibilidade${
           </div>
 
           <div className="space-y-2 p-2 sm:space-y-4 sm:p-5">
-            <div className="rounded-lg border border-[#BFE3E1] bg-[#EDFAF9] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
-              <span className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#078E95]">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] px-2.5 py-1.5 text-center sm:rounded-2xl sm:p-3">
+              <span className="text-[11px] font-extrabold uppercase tracking-[.1em] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
                 Valor exato do pedido
               </span>
 
-              <strong className="mt-0.5 block text-xl text-[#079FA6] sm:text-2xl">
+              <strong className="mt-0.5 block text-xl text-[var(--loja-secondary)] sm:text-2xl">
                 {money(pixPayment.total)}
               </strong>
             </div>
@@ -2709,7 +2937,7 @@ Aguardo a confirmação da disponibilidade${
                   Selecionado: {receiptFile.name}
                 </p>
               )}
-              <p className="mt-1.5 text-[10px] text-[#6E625C]">JPG, PNG, WEBP ou PDF · Máximo 10 MB</p>
+              <p className="mt-1.5 text-[11px] text-[#6E625C]">JPG, PNG, WEBP ou PDF · Máximo 10 MB</p>
             </div>
 
             <div className="rounded-lg border border-[#E6DAD0] bg-white p-2 sm:rounded-2xl sm:p-3">
@@ -2718,7 +2946,7 @@ Aguardo a confirmação da disponibilidade${
               </h3>
 
               <div className="mt-2 text-center">
-                <p className="text-[10px] leading-snug text-[#817168] sm:text-xs">
+                <p className="text-[11px] leading-snug text-[#817168] sm:text-xs">
                   Escaneie o QR Code pelo aplicativo do seu banco ou copie o Pix abaixo.
                   O valor é {money(pixPayment.total)}.
                 </p>
@@ -2736,12 +2964,12 @@ Aguardo a confirmação da disponibilidade${
                 <button
                   type="button"
                   onClick={copyPix}
-                  className="mx-auto mt-2 flex w-full items-center justify-center rounded-full bg-[#079FA6] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[#078c92] sm:mt-3 sm:py-3 sm:text-sm"
+                  className="mx-auto mt-2 flex w-full items-center justify-center rounded-full bg-[var(--loja-secondary)] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)] sm:mt-3 sm:py-3 sm:text-sm"
                 >
                   {pixCopied ? "✅ Pix copia e cola copiado!" : "📋 Copiar Pix copia e cola"}
                 </button>
                 {pixCopied && (
-                  <p role="status" className="mt-1.5 text-center text-[11px] font-bold text-[#078E95]">
+                  <p role="status" className="mt-1.5 text-center text-[11px] font-bold text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
                     Pix copiado para a área de transferência.
                   </p>
                 )}
@@ -2757,7 +2985,11 @@ Aguardo a confirmação da disponibilidade${
               className="flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#20BD5A] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Icon name="whatsapp" />
-              {receiptUploading ? "Enviando comprovante..." : "Confirmar e enviar pelo WhatsApp"}
+              {receiptUploading
+                ? "Enviando comprovante..."
+                : whatsappNumber
+                  ? "Confirmar e enviar pelo WhatsApp"
+                  : "Confirmar e enviar comprovante"}
             </button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -2789,11 +3021,11 @@ Aguardo a confirmação da disponibilidade${
         event.target === event.currentTarget && onClose()
       }
     >
-      <aside className="flex h-full w-full max-w-[470px] flex-col bg-[#FFF9F2] shadow-2xl">
+      <aside className="flex h-full w-full max-w-[470px] flex-col bg-[var(--loja-bg)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[#E9DDD1] px-5 py-5 sm:px-7">
           <div>
-            <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#E85E69]">
-              Maré de Doçuras
+            <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-primary)]">
+              {storeName}
             </p>
 
             <h2 className="font-display text-3xl font-semibold text-[#3F3530]">
@@ -2803,7 +3035,7 @@ Aguardo a confirmação da disponibilidade${
 
           <button
             onClick={onClose}
-            className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white transition hover:bg-[#FFF1F1]"
+            className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
             aria-label="Fechar pedido"
           >
             <Icon name="close" />
@@ -2814,7 +3046,7 @@ Aguardo a confirmação da disponibilidade${
           {!items.length ? (
             <div className="grid min-h-64 place-items-center text-center">
               <div>
-                <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#FBE4E4] text-[#E85E69]">
+                <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_14%,white)] text-[var(--loja-primary)]">
                   <Icon name="bag" size={28} />
                 </div>
 
@@ -2862,7 +3094,7 @@ Aguardo a confirmação da disponibilidade${
 
                           <button
                             onClick={() => onRemove(item.key)}
-                            className="text-[#AB9990] transition hover:text-[#E85E69]"
+                            className="text-[#AB9990] transition hover:text-[var(--loja-primary)]"
                             aria-label="Remover item"
                           >
                             <Icon name="trash" size={18} />
@@ -2870,7 +3102,7 @@ Aguardo a confirmação da disponibilidade${
                         </div>
 
                         {isPromotion && (
-                          <p className="mt-0.5 text-xs font-bold text-[#E85E69]">
+                          <p className="mt-0.5 text-xs font-bold text-[var(--loja-primary)]">
                             🔥 Preço promocional
                           </p>
                         )}
@@ -2901,7 +3133,7 @@ Aguardo a confirmação da disponibilidade${
                                       item.quantity - 1
                                     )
                               }
-                              className="grid h-7 w-7 place-items-center text-[#E85E69]"
+                              className="grid h-7 w-7 place-items-center text-[var(--loja-primary)]"
                             >
                               <Icon name="minus" size={13} />
                             </button>
@@ -2917,7 +3149,7 @@ Aguardo a confirmação da disponibilidade${
                                   item.quantity + 1
                                 )
                               }
-                              className="grid h-7 w-7 place-items-center text-[#E85E69]"
+                              className="grid h-7 w-7 place-items-center text-[var(--loja-primary)]"
                             >
                               <Icon name="plus" size={13} />
                             </button>
@@ -2926,8 +3158,8 @@ Aguardo a confirmação da disponibilidade${
                           <strong
                             className={`text-sm ${
                               isPromotion
-                                ? "text-[#E85E69]"
-                                : "text-[#079FA6]"
+                                ? "text-[var(--loja-primary)]"
+                                : "text-[var(--loja-secondary)]"
                             }`}
                           >
                             {money(unit * item.quantity)}
@@ -2950,8 +3182,8 @@ Aguardo a confirmação da disponibilidade${
                     onClick={() => setMethod("delivery")}
                     className={`rounded-2xl border p-4 text-left transition ${
                       method === "delivery"
-                        ? "border-[#E85E69] bg-[#FFF0F0] shadow-sm"
-                        : "border-[#E6DAD0] bg-white hover:border-[#E9A5AA]"
+                        ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] shadow-sm"
+                        : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                     }`}
                   >
                     <span className="block text-sm font-extrabold">
@@ -2968,8 +3200,8 @@ Aguardo a confirmação da disponibilidade${
                     onClick={() => setMethod("pickup")}
                     className={`rounded-2xl border p-4 text-left transition ${
                       method === "pickup"
-                        ? "border-[#E85E69] bg-[#FFF0F0] shadow-sm"
-                        : "border-[#E6DAD0] bg-white hover:border-[#E9A5AA]"
+                        ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] shadow-sm"
+                        : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                     }`}
                   >
                     <span className="block text-sm font-extrabold">
@@ -3008,6 +3240,10 @@ Aguardo a confirmação da disponibilidade${
                       ],
                       ["cash", "💵 Dinheiro", "Pagamento em dinheiro"],
                     ] as const
+                  ).filter(([value]) =>
+                    value === "pix" ||
+                    (value === "cash" ? (storeSettings?.acceptsCash ?? true)
+                      : (storeSettings?.acceptsCardOnDelivery ?? true) || pixDinamicoAtivo)
                   ).map(([value, title, description]) => (
                     <button
                       key={value}
@@ -3015,8 +3251,8 @@ Aguardo a confirmação da disponibilidade${
                       onClick={() => setPaymentMethod(value)}
                       className={`rounded-2xl border p-4 text-left transition ${
                         paymentMethod === value
-                          ? "border-[#079FA6] bg-[#EDFAF9] shadow-sm"
-                          : "border-[#E6DAD0] bg-white hover:border-[#8DD5D3]"
+                          ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] shadow-sm"
+                          : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                       }`}
                     >
                       <span className="block text-sm font-extrabold">
@@ -3053,6 +3289,23 @@ Aguardo a confirmação da disponibilidade${
                       value={fields.name}
                       onChange={(e) =>
                         updateField("name", e.target.value)
+                      }
+                    />
+                  </label>
+
+                  <label className="mt-3 block">
+                    <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                      Seu WhatsApp com DDD
+                    </span>
+                    <input
+                      id="customer-whatsapp"
+                      type="tel"
+                      autoComplete="tel"
+                      className="input w-full"
+                      placeholder="(21) 90000-0000 *"
+                      value={fields.whatsapp}
+                      onChange={(e) =>
+                        updateField("whatsapp", e.target.value)
                       }
                     />
                   </label>
@@ -3188,6 +3441,18 @@ Aguardo a confirmação da disponibilidade${
                     />
                   )}
 
+                  <input
+                    id="customer-whatsapp"
+                    type="tel"
+                    autoComplete="tel"
+                    className="input col-span-2"
+                    placeholder="Seu WhatsApp com DDD *"
+                    value={fields.whatsapp}
+                    onChange={(e) =>
+                      updateField("whatsapp", e.target.value)
+                    }
+                  />
+
                   {paymentMethod === "pix" && pixDinamicoAtivo && (
                     <input
                       id="customer-email"
@@ -3266,13 +3531,13 @@ Aguardo a confirmação da disponibilidade${
                 </div>
 
                 {method === "delivery" && fields.district && (
-                  <div className="mt-3 rounded-2xl border border-[#BFE3E1] bg-[#EDFAF9] p-4">
+                  <div className="mt-3 rounded-2xl border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-4">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-sm font-semibold text-[#3F3530]">
                         🚚 Entrega para {fields.district}
                       </span>
 
-                      <strong className="text-sm text-[#079FA6]">
+                      <strong className="text-sm text-[var(--loja-secondary)]">
                         {money(deliveryFee)}
                       </strong>
                     </div>
@@ -3294,8 +3559,26 @@ Aguardo a confirmação da disponibilidade${
                 </section>
               )}
 
-              <section className="mt-7 rounded-[20px] bg-[#EAF8F7] p-5">
-                <h3 className="text-xs font-extrabold uppercase tracking-[.12em] text-[#078E95]">
+              {scheduleOptions.length > 0 && (
+                <section className="mt-5 rounded-[20px] border border-[#E6DAD0] bg-white p-4">
+                  <h3 className="text-sm font-extrabold text-[#443A35]">🗓️ Quando você quer?</h3>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setScheduledFor("")}
+                      className={`rounded-full px-4 py-2 text-xs font-extrabold ${!scheduledFor ? "bg-[var(--loja-secondary)] text-white" : "bg-[#F3EAE2] text-[#443A35]"}`}>
+                      O quanto antes
+                    </button>
+                    {scheduleOptions.map((o) => (
+                      <button key={o.value} type="button" onClick={() => setScheduledFor(o.value)}
+                        className={`rounded-full px-4 py-2 text-xs font-extrabold ${scheduledFor === o.value ? "bg-[var(--loja-secondary)] text-white" : "bg-[#F3EAE2] text-[#443A35]"}`}>
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <section className="mt-7 rounded-[20px] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-5">
+                <h3 className="text-xs font-extrabold uppercase tracking-[.12em] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
                   Resumo do pedido
                 </h3>
 
@@ -3316,10 +3599,35 @@ Aguardo a confirmação da disponibilidade${
                   </strong>
                 </div>
 
+                <div className="mt-3 flex gap-2">
+                  <input
+                    className="input flex-1 uppercase"
+                    placeholder="Cupom de desconto"
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={applyCoupon}
+                    className="rounded-full bg-[var(--loja-secondary)] px-4 text-xs font-extrabold text-white"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+                {couponMessage && (
+                  <p className="mt-1 text-xs font-bold text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">{couponMessage}</p>
+                )}
+                {couponDiscount > 0 && (
+                  <div className="mt-2 flex justify-between text-sm text-[#1EAD72]">
+                    <span>Desconto do cupom</span>
+                    <strong>-{money(couponDiscount)}</strong>
+                  </div>
+                )}
+
                 <div className="mt-2 flex justify-between text-sm">
                   <span>Total</span>
 
-                  <strong className="text-base text-[#079FA6]">
+                  <strong className="text-base text-[var(--loja-secondary)]">
                     {money(total)}
                   </strong>
                 </div>
@@ -3332,7 +3640,7 @@ Aguardo a confirmação da disponibilidade${
                   </strong>
                 </div>
 
-                <p className="mt-4 border-t border-[#BFE3E1] pt-4 text-xs leading-relaxed text-[#56706E]">
+                <p className="mt-4 border-t border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] pt-4 text-xs leading-relaxed text-[#56706E]">
                   {paymentMethod === "pix"
                     ? "Ao finalizar, o QR Code e o Pix copia e cola serão exibidos com o valor exato do pedido."
                     : cardCheckoutActive
@@ -3461,7 +3769,9 @@ function CakeCustomizer({
       .toString(36)
       .substring(2, 8)}.${extension}`;
 
-    const path = `requests/${fileName}`;
+    const settings = await fetchStoreSettingsOrNull(LOJA_PADRAO_SLUG);
+    if (!settings?.storeId) throw new Error("Não consegui identificar a loja.");
+    const path = `${settings.storeId}/requests/${fileName}`;
 
     const { error } = await supabase.storage
       .from("cake-references")
@@ -3481,11 +3791,8 @@ function CakeCustomizer({
       );
     }
 
-    const { data } = supabase.storage
-      .from("cake-references")
-      .getPublicUrl(path);
-
-    return data.publicUrl;
+    // Bucket privado: guarda o caminho; o painel abre com link assinado.
+    return path;
   };
 
   const submitRequest = async () => {
@@ -3529,6 +3836,7 @@ function CakeCustomizer({
     try {
       const referenceImageUrl =
         await uploadReferenceImage();
+      const cakeSettings = await fetchStoreSettingsOrNull(LOJA_PADRAO_SLUG);
 
       const decorationText = [
         decoration,
@@ -3553,6 +3861,7 @@ function CakeCustomizer({
     const { data, error } = await supabase
   .from("cake_requests")
   .insert({
+    store_id: cakeSettings?.storeId ?? null,
     customer_name: customerName.trim(),
     customer_phone: customerPhone.trim(),
     desired_date: desiredDate,
@@ -3646,7 +3955,7 @@ ${
 Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
 
       window.open(
-        `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+        `https://wa.me/${WHATSAPP_MARE}?text=${encodeURIComponent(
           message
         )}`,
         "_blank",
@@ -3678,10 +3987,10 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
         event.target === event.currentTarget && onClose()
       }
     >
-      <div className="max-h-[94vh] w-full overflow-y-auto rounded-t-[30px] bg-[#FFF9F2] shadow-2xl sm:max-w-2xl sm:rounded-[30px]">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#E9DDD1] bg-[#FFF9F2]/95 px-5 py-5 backdrop-blur-xl sm:px-7">
+      <div className="max-h-[94vh] w-full overflow-y-auto rounded-t-[30px] bg-[var(--loja-bg)] shadow-2xl sm:max-w-2xl sm:rounded-[30px]">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#E9DDD1] bg-[color-mix(in_srgb,var(--loja-bg)_95%,transparent)] px-5 py-5 backdrop-blur-xl sm:px-7">
           <div>
-            <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#E85E69]">
+            <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-primary)]">
               Maré de Doçuras
             </p>
 
@@ -3692,7 +4001,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
 
           <button
             onClick={onClose}
-            className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white transition hover:bg-[#FFF1F1]"
+            className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
             aria-label="Fechar configurador"
           >
             <Icon name="close" />
@@ -3700,10 +4009,10 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
         </div>
 
         <div className="space-y-7 p-5 sm:p-7">
-          <div className="rounded-[22px] border border-[#F3C8C9] bg-[#FFF0F0] p-5">
+          <div className="rounded-[22px] border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] p-5">
             <p className="text-sm leading-relaxed text-[#765C57]">
               Escolha os detalhes do seu bolo e envie sua solicitação.
-              <strong className="text-[#D95360]">
+              <strong className="text-[color-mix(in_srgb,var(--loja-primary)_92%,black)]">
                 {" "}
                 O valor apresentado é apenas o preço-base.
               </strong>{" "}
@@ -3725,8 +4034,8 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   onClick={() => setSize(item)}
                   className={`rounded-2xl border p-4 text-left transition ${
                     size?.name === item.name
-                      ? "border-[#E85E69] bg-[#FFF0F0] shadow-sm"
-                      : "border-[#E6DAD0] bg-white hover:border-[#E9A5AA]"
+                      ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] shadow-sm"
+                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -3740,7 +4049,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                       </span>
                     </div>
 
-                    <strong className="text-sm text-[#E85E69]">
+                    <strong className="text-sm text-[var(--loja-primary)]">
                       {money(item.price)}
                     </strong>
                   </div>
@@ -3762,8 +4071,8 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   onClick={() => setFlavor(item)}
                   className={`rounded-2xl border p-4 text-left text-sm font-bold transition ${
                     flavor === item
-                      ? "border-[#079FA6] bg-[#EDFAF9] text-[#078E95]"
-                      : "border-[#E6DAD0] bg-white hover:border-[#8DD5D3]"
+                      ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
+                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                   }`}
                 >
                   {item}
@@ -3785,8 +4094,8 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   onClick={() => setFilling(item)}
                   className={`rounded-2xl border p-4 text-left text-sm font-bold transition ${
                     filling === item
-                      ? "border-[#079FA6] bg-[#EDFAF9] text-[#078E95]"
-                      : "border-[#E6DAD0] bg-white hover:border-[#8DD5D3]"
+                      ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
+                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                   }`}
                 >
                   {item}
@@ -3806,7 +4115,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   key={item}
                   className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 transition ${
                     addOns.includes(item)
-                      ? "border-[#079FA6] bg-[#EDFAF9]"
+                      ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)]"
                       : "border-[#E6DAD0] bg-white"
                   }`}
                 >
@@ -3814,7 +4123,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                     type="checkbox"
                     checked={addOns.includes(item)}
                     onChange={() => toggleAddOn(item)}
-                    className="h-5 w-5 accent-[#079FA6]"
+                    className="h-5 w-5 accent-[var(--loja-secondary)]"
                   />
 
                   <span className="text-sm font-semibold text-[#443A35]">
@@ -3838,8 +4147,8 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   onClick={() => setDecoration(item)}
                   className={`rounded-2xl border p-4 text-left text-sm font-bold transition ${
                     decoration === item
-                      ? "border-[#E85E69] bg-[#FFF0F0] text-[#D95360]"
-                      : "border-[#E6DAD0] bg-white hover:border-[#E9A5AA]"
+                      ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)]"
+                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                   }`}
                 >
                   {item}
@@ -3914,7 +4223,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
               É opcional.
             </p>
 
-            <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-[22px] border-2 border-dashed border-[#E2D4C9] bg-white p-6 text-center transition hover:border-[#E9A5AA]">
+            <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-[22px] border-2 border-dashed border-[#E2D4C9] bg-white p-6 text-center transition hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]">
               <span className="text-3xl">🖼️</span>
 
               <span className="mt-2 text-sm font-extrabold text-[#443A35]">
@@ -3970,8 +4279,8 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
             />
           </section>
 
-          <section className="rounded-[24px] bg-[#EAF8F7] p-5">
-            <h3 className="text-xs font-extrabold uppercase tracking-[.12em] text-[#078E95]">
+          <section className="rounded-[24px] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-5">
+            <h3 className="text-xs font-extrabold uppercase tracking-[.12em] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
               Resumo da solicitação
             </h3>
 
@@ -4008,13 +4317,13 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                 </strong>
               </div>
 
-              <div className="mt-4 border-t border-[#BFE3E1] pt-4">
+              <div className="mt-4 border-t border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] pt-4">
                 <div className="flex items-center justify-between gap-4">
                   <span className="font-bold">
                     Preço-base
                   </span>
 
-                  <strong className="text-xl text-[#079FA6]">
+                  <strong className="text-xl text-[var(--loja-secondary)]">
                     {money(size?.price || 0)}
                   </strong>
                 </div>
@@ -4031,7 +4340,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
             type="button"
             onClick={submitRequest}
             disabled={sending}
-            className="flex w-full items-center justify-center gap-2 rounded-full bg-[#E85E69] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(232,94,105,.25)] transition hover:-translate-y-0.5 hover:bg-[#d94f5b] disabled:cursor-wait disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--loja-primary)] py-4 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(232,94,105,.25)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)] disabled:cursor-wait disabled:opacity-60"
           >
             {sending
               ? "Enviando solicitação..."
@@ -4045,10 +4354,81 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
 
 
 
+// Slug sem loja (ou formato inválido): tela honesta, sem cair na Maré.
+function LojaNaoEncontrada({ slug }: { slug: string }) {
+  useEffect(() => {
+    document.title = "Loja não encontrada";
+  }, []);
+  return (
+    <div className="grid min-h-dvh place-items-center bg-[#fffaf5] px-4 text-[#3f3530]">
+      <main className="w-full max-w-md rounded-[28px] border border-[#eadfd5] bg-white p-7 text-center shadow-[0_18px_45px_rgba(82,58,46,.10)] sm:p-9">
+        <span
+          aria-hidden="true"
+          className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#fff1e6] text-3xl"
+        >
+          🔎
+        </span>
+        <h1 className="mt-5 font-display text-3xl font-semibold">
+          Loja não encontrada
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-[#75655d]">
+          Não encontramos nenhuma loja no endereço{" "}
+          <strong className="break-all text-[#3f3530]">/{slug}</strong>.
+          Confira o link que você recebeu e tente de novo.
+        </p>
+      </main>
+    </div>
+  );
+}
+
+// Banco/rede fora do ar numa loja que não é a Maré: erro honesto com
+// nova tentativa, nunca o cardápio de outra loja no lugar.
+function LojaErro() {
+  useEffect(() => {
+    document.title = "Cardápio indisponível";
+  }, []);
+  return (
+    <div className="grid min-h-dvh place-items-center bg-[#fffaf5] px-4 text-[#3f3530]">
+      <main className="w-full max-w-md rounded-[28px] border border-[#eadfd5] bg-white p-7 text-center shadow-[0_18px_45px_rgba(82,58,46,.10)] sm:p-9">
+        <span
+          aria-hidden="true"
+          className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#fff1e6] text-3xl"
+        >
+          📡
+        </span>
+        <h1 className="mt-5 font-display text-3xl font-semibold">
+          Não consegui carregar esta loja
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-[#75655d]">
+          Algo falhou na conexão com o cardápio. Confira sua internet e
+          tente de novo em instantes.
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-6 rounded-full bg-[#ff6a00] px-6 py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:-translate-y-0.5"
+        >
+          Tentar de novo
+        </button>
+      </main>
+    </div>
+  );
+}
+
 export default function App() {
-  if (window.location.pathname === "/admin") {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/admin") {
     return <Admin />;
   }
+  if (path === "/convite") {
+    return <Convite />;
+  }
+
+  const { slug: storeSlug, valid: slugValid } = resolveStoreSlug(
+    window.location.pathname
+  );
+  const isMare = storeSlug === LOJA_PADRAO_SLUG;
+  const temBoloPersonalizado = slugTemBoloPersonalizado(storeSlug);
 
   const [category, setCategory] = useState("Todos");
 
@@ -4056,7 +4436,7 @@ export default function App() {
     useState<Product | null>(null);
 
   const [cartOpen, setCartOpen] = useState(() =>
-    Boolean(getPendingOrderId())
+    Boolean(getPendingOrderId(storeSlug))
   );
 
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -4064,36 +4444,68 @@ export default function App() {
   useState(false);
 
   const [products, setProducts] =
-    useState<Product[]>(fallbackProducts);
+    useState<Product[]>([]);
+  // Anti-flash (bug 21/12): produto de reserva não aparece antes da carga
+  // real terminar — enquanto carrega, esqueleto neutro nas cores da loja.
+  const [productsLoaded, setProductsLoaded] = useState(false);
 
   const [storeOpen, setStoreOpen] = useState(true);
 
   const [pixDinamicoAtivo, setPixDinamicoAtivo] = useState(false);
+  const [storeSettings, setStoreSettings] = useState<PublicStoreSettings | null>(null);
 
   const [loadingStoreStatus, setLoadingStoreStatus] =
     useState(true);
+  const [storeState, setStoreState] = useState<
+    "loading" | "ok" | "not-found" | "error"
+  >("loading");
 
   useEffect(() => {
     let cancelled = false;
 
     const loadStoreStatus = async () => {
-      const settings = await fetchStoreSettings();
-
-      if (!settings) {
-        console.warn(
-          "Não foi possível carregar o status da loja. Mantendo loja aberta."
-        );
-
+      if (!slugValid) {
         if (!cancelled) {
+          setStoreState("not-found");
+          setLoadingStoreStatus(false);
+        }
+        return;
+      }
+
+      // Título provisório sem fingir a Maré em outra loja.
+      if (!isMare) document.title = "Cardápio digital";
+
+      const result = await fetchStoreSettings(storeSlug);
+      if (cancelled) return;
+
+      if (result.status === "not-found") {
+        setStoreState("not-found");
+      } else if (result.status === "error") {
+        console.warn("Não foi possível carregar o status da loja.");
+        setStoreState("error");
+        if (isMare) {
+          // Raiz/Maré mantém o comportamento de sempre em falha de rede.
           setStoreOpen(true);
           setPixDinamicoAtivo(false);
         }
-      } else if (!cancelled) {
+      } else {
+        const settings = result.settings;
+        setStoreState("ok");
         setStoreOpen(settings.isOpen);
         setPixDinamicoAtivo(settings.pixDinamicoAtivo);
+        setStoreSettings(settings);
+        applyStoreIdentity(settings);
+        const name = settings.name?.trim();
+        document.title = name
+          ? isMare && name === NOME_MARE
+            ? "Maré de Doçuras | Doces artesanais"
+            : `${name} | Cardápio digital`
+          : isMare
+            ? "Maré de Doçuras | Doces artesanais"
+            : "Cardápio digital";
       }
 
-      if (!cancelled) setLoadingStoreStatus(false);
+      setLoadingStoreStatus(false);
     };
 
     loadStoreStatus();
@@ -4101,29 +4513,53 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [storeSlug, slugValid, isMare]);
 
   useEffect(() => {
     let cancelled = false;
 
     const loadProducts = async () => {
-      const { data: productRows, error: productsError } =
-        await supabase
-          .from("products")
-          .select(
-            "id,name,description,price,promo_active,promo_price,image_url,category,tag,sold_out,featured,is_new,sort_order"
-          )
-          .order("sort_order", { ascending: true })
-          .order("id", { ascending: true });
+      if (!slugValid) {
+        if (!cancelled) setProductsLoaded(true);
+        return;
+      }
 
+      const { data: storeRow } = await supabase
+        .from("public_store_status").select("store_id")
+        .eq("slug", storeSlug).maybeSingle();
+
+      if (!storeRow?.store_id) {
+        // Loja não resolvida: reserva local só pra Maré; outra loja
+        // mostra estado vazio honesto (a tela de erro/não encontrada
+        // assume quando o status confirmar).
+        if (!cancelled) {
+          setProducts(isMare ? fallbackProducts : []);
+          setProductsLoaded(true);
+        }
+        return;
+      }
+
+      const { data: productRows, error: productsError } = await supabase
+        .from("products")
+        .select(
+          "id,name,description,price,promo_active,promo_price,image_url,category,tag,sold_out,featured,is_new,sort_order"
+        )
+        .eq("store_id", storeRow.store_id)
+        .order("sort_order", { ascending: true })
+        .order("id", { ascending: true });
+
+      if (!cancelled) setProductsLoaded(true);
       if (productsError || !productRows?.length) {
         if (productsError) {
           console.warn(
-            "Não foi possível carregar produtos do Supabase. Usando os produtos locais.",
+            "Não foi possível carregar produtos do Supabase.",
             productsError
           );
         }
 
+        // Produtos de reserva são da Maré; outra loja sem produto
+        // mostra o estado vazio, nunca o cardápio da Maré.
+        if (!cancelled) setProducts(isMare ? fallbackProducts : []);
         return;
       }
 
@@ -4146,9 +4582,10 @@ export default function App() {
       }
 
       const mappedProducts: Product[] = productRows.map((row) => {
-        const localFallback = fallbackProducts.find(
-          (item) => item.id === row.id
-        );
+        // Reserva local (foto/sabores/adicionais) só completa a Maré.
+        const localFallback = isMare
+          ? fallbackProducts.find((item) => item.id === row.id)
+          : undefined;
 
         const options = (optionRows || []).filter(
           (option) => option.product_id === row.id
@@ -4193,9 +4630,11 @@ export default function App() {
           image:
             row.image_url ||
             localFallback?.image ||
-            "https://images.unsplash.com/photo-1551024506-0bccd828d307?auto=format&fit=crop&w=1000&q=90",
+            (isMare
+              ? "https://images.unsplash.com/photo-1551024506-0bccd828d307?auto=format&fit=crop&w=1000&q=90"
+              : PRODUTO_SEM_FOTO),
 
-          category: row.category || "Doces",
+          category: row.category || (isMare ? "Doces" : "Cardápio"),
 
           tag: row.tag || undefined,
 
@@ -4221,7 +4660,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [storeSlug, slugValid, isMare]);
 
   const categories = useMemo(() => {
     const uniqueCategories = Array.from(
@@ -4234,18 +4673,31 @@ export default function App() {
       )
     );
 
-   return [
-  "Todos",
-  "Mais pedidos",
-  "Bolos",
-  ...uniqueCategories.filter(
-    (category) =>
-      category !== "Todos" &&
-      category !== "Mais pedidos" &&
-      category !== "Bolos"
-  ),
-];
-  }, [products]);
+    if (!isMare) {
+      return [
+        "Todos",
+        ...(products.some((product) => product.featured)
+          ? ["Mais pedidos"]
+          : []),
+        ...uniqueCategories.filter(
+          (category) =>
+            category !== "Todos" && category !== "Mais pedidos"
+        ),
+      ];
+    }
+
+    return [
+      "Todos",
+      "Mais pedidos",
+      "Bolos",
+      ...uniqueCategories.filter(
+        (category) =>
+          category !== "Todos" &&
+          category !== "Mais pedidos" &&
+          category !== "Bolos"
+      ),
+    ];
+  }, [products, isMare]);
 
   useEffect(() => {
     if (!categories.includes(category)) {
@@ -4332,11 +4784,31 @@ export default function App() {
     setSelectedProduct(null);
   };
 
+  // Identidade pública: nome/logo/WhatsApp do banco; sem dado, o visual
+  // atual só pra Maré — outra loja usa o nome do endereço até carregar.
+  const storeName =
+    storeSettings?.name?.trim() || (isMare ? NOME_MARE : slugLabel(storeSlug));
+  const storeLogo = storeSettings?.logoUrl || null;
+  const storeWhatsapp =
+    storeSettings?.whatsapp || (isMare ? WHATSAPP_MARE : null);
+
+  if (!slugValid || storeState === "not-found") {
+    return <LojaNaoEncontrada slug={storeSlug} />;
+  }
+  if (storeState === "error" && !isMare) {
+    return <LojaErro />;
+  }
+
   return (
-    <div className="min-h-screen bg-[#FFF9F2] text-[#493E38]">
+    <div className="min-h-screen bg-[var(--loja-bg)] text-[#493E38]">
       <Header
         onCart={() => setCartOpen(true)}
         storeOpen={storeOpen}
+        storeSettings={storeSettings}
+        storeName={storeName}
+        storeLogo={storeLogo}
+        whatsappNumber={storeWhatsapp}
+        isMare={isMare}
       />
 
       <main>
@@ -4348,24 +4820,26 @@ export default function App() {
           </div>
         )}
 
+        {isMare ? (
+        <>
         {/* =========================================================
-            TOPO 3 — HERO EDITORIAL COM COLAGEM DE FOTOS
+            TOPO 3 — HERO EDITORIAL COM COLAGEM DE FOTOS (Maré)
            ========================================================= */}
-        <section className="relative overflow-hidden border-b border-[#E9DDD1] bg-[#FFF9F2]">
-          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[#FFD9D8]/55 blur-3xl" />
+        <section className="relative overflow-hidden border-b border-[#E9DDD1] bg-[var(--loja-bg)]">
+          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_16%,transparent)] blur-3xl" />
 
-          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[#CBEFEC]/55 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_16%,transparent)] blur-3xl" />
 
           <div className="relative mx-auto grid max-w-7xl items-center gap-8 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-14">
             <div className="relative z-10 max-w-xl">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#F3C8C9] bg-[#FFF0F0] px-3.5 py-2 text-[10px] font-extrabold uppercase tracking-[.13em] text-[#D95360] shadow-sm">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#E85E69]" />
+              <span className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[.13em] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)] shadow-sm">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--loja-primary)]" />
                 Feito com amor, coragem e dedicação
               </span>
 
               <h1 className="mt-5 font-display text-5xl font-semibold leading-[0.92] tracking-[-0.035em] text-[#3F3530] sm:text-6xl lg:text-[76px]">
                 Nosso
-                <span className="block text-[#E85E69]">
+                <span className="block text-[var(--loja-primary)]">
                   Cardápio
                 </span>
               </h1>
@@ -4373,13 +4847,13 @@ export default function App() {
               <p className="mt-5 max-w-md text-base leading-relaxed text-[#75655D] sm:text-lg">
                 Escolha seus doces favoritos e transforme um momento
                 comum em uma lembrança especial.
-                <span className="ml-1 text-[#E85E69]">♥</span>
+                <span className="ml-1 text-[var(--loja-primary)]">♥</span>
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <a
                   href="#produtos"
-                  className="rounded-full bg-[#E85E69] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(232,94,105,.22)] transition hover:-translate-y-0.5 hover:bg-[#d94f5b]"
+                  className="rounded-full bg-[var(--loja-primary)] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(232,94,105,.22)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]"
                 >
                   Ver nossas doçuras
                 </a>
@@ -4390,9 +4864,9 @@ export default function App() {
               </div>
 
               <div className="mt-7 flex items-center gap-3">
-                <div className="h-px w-10 bg-[#E85E69]" />
+                <div className="h-px w-10 bg-[var(--loja-primary)]" />
 
-                <span className="text-[10px] font-extrabold uppercase tracking-[.13em] text-[#9A8880]">
+                <span className="text-[11px] font-extrabold uppercase tracking-[.13em] text-[#9A8880]">
                   Maré de Doçuras
                 </span>
               </div>
@@ -4409,7 +4883,7 @@ export default function App() {
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-white/5" />
 
-                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
+                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
                     Feito para celebrar
                   </span>
                 </div>
@@ -4423,7 +4897,7 @@ export default function App() {
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-white/5" />
 
-                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
+                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
                     Momentos especiais
                   </span>
                 </div>
@@ -4437,7 +4911,7 @@ export default function App() {
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-white/5" />
 
-                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
+                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
                     No seu jeitinho
                   </span>
                 </div>
@@ -4445,13 +4919,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCakeCustomizerOpen(true)}
-                  className="group relative flex aspect-square flex-col justify-between overflow-hidden rounded-[28px] border border-[#F3C8C9] bg-gradient-to-br from-[#FFF0F0] via-[#FFF9F2] to-[#EDFAF9] p-5 text-left shadow-[0_18px_45px_rgba(82,58,46,.12)] transition duration-500 hover:-translate-y-1 hover:shadow-[0_20px_48px_rgba(82,58,46,.18)] sm:p-7"
+                  className="group relative flex aspect-square flex-col justify-between overflow-hidden rounded-[28px] border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-gradient-to-br from-[color-mix(in_srgb,var(--loja-primary)_8%,white)] via-[var(--loja-bg)] to-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-5 text-left shadow-[0_18px_45px_rgba(82,58,46,.12)] transition duration-500 hover:-translate-y-1 hover:shadow-[0_20px_48px_rgba(82,58,46,.18)] sm:p-7"
                 >
-                  <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full border-[18px] border-[#E85E69]/10" />
-                  <div className="pointer-events-none absolute -bottom-12 -left-12 h-32 w-32 rounded-full bg-[#FFD9D8]/40 blur-2xl" />
+                  <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full border-[18px] border-[color-mix(in_srgb,var(--loja-primary)_10%,transparent)]" />
+                  <div className="pointer-events-none absolute -bottom-12 -left-12 h-32 w-32 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_14%,transparent)] blur-2xl" />
 
                   <div className="relative">
-                    <span className="inline-flex items-center rounded-full bg-[#E85E69] px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white shadow-sm">
+                    <span className="inline-flex max-w-full items-center rounded-full bg-[var(--loja-primary)] px-2.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-sm">
                       🎂 Bolo personalizado
                     </span>
                   </div>
@@ -4466,32 +4940,97 @@ export default function App() {
                     </p>
                   </div>
 
-                  <span className="relative inline-flex w-fit items-center rounded-full bg-[#E85E69] px-4 py-2.5 text-[11px] font-extrabold text-white shadow-[0_8px_18px_rgba(232,94,105,.2)] transition group-hover:bg-[#d94f5b]">
+                  <span className="relative inline-flex w-fit items-center rounded-full bg-[var(--loja-primary)] px-4 py-2.5 text-[11px] font-extrabold text-white shadow-[0_8px_18px_rgba(232,94,105,.2)] transition group-hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]">
                     🎨 Montar meu bolo →
                   </span>
                 </button>
               </div>
 
-              <div className="pointer-events-none absolute -bottom-3 -right-3 hidden h-16 w-16 rounded-full border border-[#E85E69]/30 sm:block" />
+              <div className="pointer-events-none absolute -bottom-3 -right-3 hidden h-16 w-16 rounded-full border border-[color-mix(in_srgb,var(--loja-primary)_30%,transparent)] sm:block" />
 
-              <div className="pointer-events-none absolute -left-3 top-1/2 hidden h-6 w-6 -translate-y-1/2 rounded-full bg-[#E85E69] shadow-lg sm:block" />
+              <div className="pointer-events-none absolute -left-3 top-1/2 hidden h-6 w-6 -translate-y-1/2 rounded-full bg-[var(--loja-primary)] shadow-lg sm:block" />
             </div>
           </div>
         </section>
+        </>
+        ) : (
+        <section className="relative overflow-hidden border-b border-[#E9DDD1] bg-[var(--loja-bg)]">
+          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_16%,transparent)] blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_16%,transparent)] blur-3xl" />
+
+          <div className="relative mx-auto grid max-w-7xl items-center gap-8 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-14">
+            <div className="relative z-10 max-w-xl">
+              <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[.13em] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)] shadow-sm">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--loja-primary)]" />
+                <span className="truncate">{storeName}</span>
+              </span>
+
+              <h1 className="mt-5 font-display text-5xl font-semibold leading-[0.92] tracking-[-0.035em] text-[#3F3530] sm:text-6xl lg:text-[76px]">
+                Nosso
+                <span className="block text-[var(--loja-primary)]">
+                  Cardápio
+                </span>
+              </h1>
+
+              <p className="mt-5 max-w-md text-base leading-relaxed text-[#75655D] sm:text-lg">
+                Escolha seus favoritos e faça seu pedido direto por aqui.
+              </p>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <a
+                  href="#produtos"
+                  className="rounded-full bg-[var(--loja-primary)] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(0,0,0,.18)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]"
+                >
+                  Ver cardápio
+                </a>
+
+                <span className="rounded-full border border-[#E4D7CC] bg-white/80 px-4 py-3 text-xs font-bold text-[#786860]">
+                  Peça pelo cardápio
+                </span>
+              </div>
+
+              <div className="mt-7 flex items-center gap-3">
+                <div className="h-px w-10 bg-[var(--loja-primary)]" />
+
+                <span className="max-w-[70vw] truncate text-[11px] font-extrabold uppercase tracking-[.13em] text-[#9A8880]">
+                  {storeName}
+                </span>
+              </div>
+            </div>
+
+            <div className="relative mx-auto w-full max-w-[620px]">
+              {storeSettings?.coverUrl || storeLogo ? (
+                <img
+                  src={storeSettings?.coverUrl || storeLogo || ""}
+                  alt={storeName}
+                  className="aspect-[4/3] w-full rounded-[28px] border-[5px] border-white object-cover shadow-[0_18px_45px_rgba(82,58,46,.16)]"
+                />
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="grid aspect-[4/3] w-full place-items-center rounded-[28px] border-[5px] border-white bg-[var(--loja-primary)] font-display text-8xl font-semibold text-white shadow-[0_18px_45px_rgba(82,58,46,.16)]"
+                >
+                  {storeName.trim().charAt(0).toUpperCase() || "L"}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+        )}
 
         <section
           id="produtos"
           className="mx-auto max-w-7xl px-4 py-6 pb-32 sm:px-6 sm:py-9"
         >
-{category === "Bolos" && (
-  <div className="mb-5 overflow-hidden rounded-[28px] border border-[#F3C8C9] bg-gradient-to-br from-[#FFF0F0] via-[#FFF9F2] to-[#EDFAF9] shadow-[0_10px_30px_rgba(112,78,59,.08)]">
+{temBoloPersonalizado && category === "Bolos" && (
+  <div className="mb-5 overflow-hidden rounded-[28px] border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-gradient-to-br from-[color-mix(in_srgb,var(--loja-primary)_8%,white)] via-[var(--loja-bg)] to-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] shadow-[0_10px_30px_rgba(112,78,59,.08)]">
     <div className="relative p-5 sm:p-7">
-      <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full border-[18px] border-[#E85E69]/10" />
-      <div className="pointer-events-none absolute -bottom-12 -left-8 h-24 w-24 rounded-full bg-[#079FA6]/10" />
+      <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full border-[18px] border-[color-mix(in_srgb,var(--loja-primary)_10%,transparent)]" />
+      <div className="pointer-events-none absolute -bottom-12 -left-8 h-24 w-24 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_10%,transparent)]" />
 
       <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="max-w-xl">
-          <span className="inline-flex items-center rounded-full bg-[#E85E69] px-3.5 py-2 text-[10px] font-extrabold uppercase tracking-[.14em] text-white shadow-sm">
+          <span className="inline-flex items-center rounded-full bg-[var(--loja-primary)] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[.14em] text-white shadow-sm">
             ✨ Faça do seu jeito
           </span>
 
@@ -4507,7 +5046,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setCakeCustomizerOpen(true)}
-          className="relative shrink-0 rounded-full bg-[#E85E69] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(232,94,105,.22)] transition hover:-translate-y-0.5 hover:bg-[#d94f5b]"
+          className="relative shrink-0 rounded-full bg-[var(--loja-primary)] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(232,94,105,.22)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]"
         >
           🎨 Montar meu bolo
         </button>
@@ -4524,8 +5063,8 @@ export default function App() {
                   onClick={() => setCategory(item)}
                   className={`rounded-full px-4 py-2.5 text-xs font-extrabold transition sm:px-5 sm:text-sm ${
                     category === item
-                      ? "bg-[#E85E69] text-white shadow-[0_6px_15px_rgba(232,94,105,.2)]"
-                      : "border border-[#E6D9CD] bg-white text-[#75655D] hover:border-[#E9A5AA] hover:text-[#E85E69]"
+                      ? "bg-[var(--loja-primary)] text-white shadow-[0_6px_15px_rgba(232,94,105,.2)]"
+                      : "border border-[#E6D9CD] bg-white text-[#75655D] hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)] hover:text-[var(--loja-primary)]"
                   }`}
                 >
                   {item}
@@ -4537,14 +5076,47 @@ export default function App() {
           <div className="mb-5 mt-2 flex items-center justify-between">
             <p className="text-xs font-bold uppercase tracking-[.11em] text-[#9B8980]">
               {visibleProducts.length}{" "}
-              {visibleProducts.length === 1
-                ? "doçura"
-                : "doçuras"}
+              {isMare
+                ? visibleProducts.length === 1
+                  ? "doçura"
+                  : "doçuras"
+                : visibleProducts.length === 1
+                  ? "item"
+                  : "itens"}
             </p>
 
             <span className="ml-4 h-px flex-1 bg-[#EADFD5]" />
           </div>
 
+          {!productsLoaded ? (
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 xl:grid-cols-4" role="status" aria-label="Carregando cardápio">
+              {[0,1,2,3].map((i) => (
+                <div key={i} className="animate-pulse rounded-[24px] border border-[#EADFD5] bg-white p-3">
+                  <div className="aspect-square rounded-[18px]" style={{ background: "var(--loja-soft)" }} />
+                  <div className="mt-3 h-4 rounded-full" style={{ background: "var(--loja-border)" }} />
+                  <div className="mt-2 h-4 w-2/3 rounded-full" style={{ background: "var(--loja-soft)" }} />
+                </div>
+              ))}
+            </div>
+          ) : visibleProducts.length === 0 ? (
+            <div className="rounded-[28px] border border-dashed border-[#E4D7CC] bg-white/70 px-5 py-12 text-center">
+              <span aria-hidden="true" className="text-4xl">
+                🧺
+              </span>
+              <h2 className="mt-4 font-display text-2xl font-semibold text-[#3F3530]">
+                {products.length === 0
+                  ? "Cardápio em preparação"
+                  : "Nada por aqui ainda"}
+              </h2>
+              <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[#75655D]">
+                {products.length === 0
+                  ? isMare
+                    ? "Nenhuma doçura disponível no momento. Volte daqui a pouco."
+                    : "Esta loja ainda não cadastrou produtos no cardápio. Volte daqui a pouco."
+                  : "Nenhum item nesta categoria por enquanto. Veja as outras categorias do cardápio."}
+              </p>
+            </div>
+          ) : (
           <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 xl:grid-cols-4">
             {visibleProducts.map((product) => (
               <ProductCard
@@ -4555,6 +5127,7 @@ export default function App() {
               />
             ))}
           </div>
+          )}
         </section>
       </main>
 
@@ -4562,7 +5135,7 @@ export default function App() {
         <div className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-24px)] max-w-xl -translate-x-1/2">
           <button
             onClick={() => setCartOpen(true)}
-            className="flex w-full items-center gap-3 rounded-[20px] bg-[#079FA6] p-3 text-left text-white shadow-[0_12px_35px_rgba(3,90,94,.35)] transition hover:-translate-y-0.5"
+            className="flex w-full items-center gap-3 rounded-[20px] bg-[var(--loja-secondary)] p-3 text-left text-white shadow-[0_12px_35px_rgba(3,90,94,.35)] transition hover:-translate-y-0.5"
           >
             <span className="grid h-11 w-11 place-items-center rounded-xl bg-white/15">
               <Icon name="bag" />
@@ -4580,7 +5153,7 @@ export default function App() {
               </span>
             </span>
 
-            <span className="flex items-center gap-1 rounded-full bg-white px-4 py-2.5 text-xs font-extrabold text-[#078E95]">
+            <span className="flex items-center gap-1 rounded-full bg-white px-4 py-2.5 text-xs font-extrabold text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]">
               Ver pedido
               <Icon name="chevron" size={14} />
             </span>
@@ -4601,7 +5174,11 @@ export default function App() {
           items={cart}
           storeOpen={storeOpen}
           pixDinamicoAtivo={pixDinamicoAtivo}
+          storeSettings={storeSettings}
           storeSettingsLoaded={!loadingStoreStatus}
+          storeSlug={storeSlug}
+          storeName={storeName}
+          whatsappNumber={storeWhatsapp}
           onClose={() => setCartOpen(false)}
           onQuantity={(key, quantity) =>
             setCart((current) =>
@@ -4622,7 +5199,7 @@ export default function App() {
           }
         />
       )}
-      {cakeCustomizerOpen && (
+      {temBoloPersonalizado && cakeCustomizerOpen && (
   <CakeCustomizer
     onClose={() => setCakeCustomizerOpen(false)}
   />

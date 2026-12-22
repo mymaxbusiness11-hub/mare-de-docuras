@@ -1,7 +1,7 @@
 // Avisos de pedido novo no celular (Camada 2): Web Push via service
 // worker próprio (/sw.js). A inscrição do aparelho é salva pela função
-// push-subscribe (admin logado); o envio é da push-notify, disparada
-// pelo banco a cada pedido novo.
+// push-subscribe ligada à loja (store_id) do usuário logado; o envio é
+// da push-notify, disparada pelo banco a cada pedido novo daquela loja.
 
 import { supabase } from "./supabase";
 
@@ -53,12 +53,16 @@ export async function currentPushState(): Promise<PushState> {
   }
 }
 
-async function callPushSubscribe(method: string, body?: unknown): Promise<Response> {
+async function callPushSubscribe(
+  method: string,
+  storeId: string,
+  body?: unknown
+): Promise<Response> {
   const { data } = await supabase.auth.getSession();
   const accessToken = data.session?.access_token;
   if (!accessToken) throw new Error("sessao-expirada");
   return fetch(
-    `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/push-subscribe`,
+    `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/push-subscribe?store_id=${encodeURIComponent(storeId)}`,
     {
       method,
       headers: {
@@ -70,12 +74,13 @@ async function callPushSubscribe(method: string, body?: unknown): Promise<Respon
   );
 }
 
-export async function enablePush(): Promise<void> {
+export async function enablePush(storeId: string): Promise<void> {
+  if (!storeId) throw new Error("sem-loja");
   if (!pushSupported()) throw new Error("nao-suportado");
   const permission = await Notification.requestPermission();
   if (permission !== "granted") throw new Error("permissao-negada");
 
-  const configResponse = await callPushSubscribe("GET");
+  const configResponse = await callPushSubscribe("GET", storeId);
   if (!configResponse.ok) throw new Error("config-indisponivel");
   const { vapid_public_key } = await configResponse.json();
 
@@ -88,19 +93,25 @@ export async function enablePush(): Promise<void> {
       applicationServerKey: urlBase64ToUint8Array(vapid_public_key) as BufferSource,
     }));
 
-  const response = await callPushSubscribe("POST", subscription.toJSON());
+  const response = await callPushSubscribe("POST", storeId, {
+    ...subscription.toJSON(),
+    store_id: storeId,
+  });
   if (!response.ok) {
     await subscription.unsubscribe().catch(() => {});
     throw new Error("falha-ao-salvar");
   }
 }
 
-export async function disablePush(): Promise<void> {
+export async function disablePush(storeId?: string | null): Promise<void> {
   const reg = await registration();
   const subscription = await reg.pushManager.getSubscription();
   if (!subscription) return;
-  await callPushSubscribe("DELETE", { endpoint: subscription.endpoint }).catch(
-    () => {},
-  );
+  if (storeId) {
+    await callPushSubscribe("DELETE", storeId, {
+      endpoint: subscription.endpoint,
+      store_id: storeId,
+    }).catch(() => {});
+  }
   await subscription.unsubscribe();
 }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { supabase } from "./lib/supabase";
 import type { StoreInfo } from "./Intermediario";
@@ -13,6 +13,7 @@ import Configuracoes from "./Configuracoes";
 import { Toaster, toast } from "sonner";
 import { StoreStatusSelector } from "./components/componentes15";
 import Comanda, { type ComandaOrder } from "./Comanda";
+import LoginScreen from "./Login";
 import {
   currentPushState,
   disablePush,
@@ -324,11 +325,13 @@ function nextStatusLabel(status: string) {
 
 export default function Admin() {
 
-  const [email, setEmail] = useState("");
-
-  const [password, setPassword] = useState("");
-
-  const [loading, setLoading] = useState(false);
+  // Link de "esqueci minha senha": a sessão do link não abre o painel
+  // direto; primeiro a pessoa cria a senha nova.
+  const [recuperandoSenha, setRecuperandoSenha] = useState(
+    () =>
+      window.location.hash.includes("type=recovery") ||
+      new URLSearchParams(window.location.search).get("recuperar") === "1"
+  );
 
   const [checkingSession, setCheckingSession] = useState(true);
 
@@ -377,7 +380,11 @@ export default function Admin() {
       if (cfg) setStoreOpen(Boolean((cfg as any).is_open)); setStoreInfo({ ...st, ...identity });
       setStoreLoadError("");
       setSection((prev) => prev === "products" ? (st.plan === "premium" ? "crescimento" : st.plan === "intermediario" ? "gestao" : "products") : prev); void loadProducts(); void loadOrders(true); void loadCakeRequests(true); return true; }
-    setStoreLoadError("Não consegui carregar a sua loja. Confira a internet e tente de novo.");
+    if (!data) {
+      setStoreLoadError("Sua conta entrou, mas ainda não está ligada a nenhuma loja. Se você entrou com Google, confira se é o mesmo e-mail do convite. Se acabou de comprar, peça o convite de acesso.");
+    } else {
+      setStoreLoadError("Não consegui carregar a sua loja. Confira a internet e tente de novo.");
+    }
     return false; }
 
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("new");
@@ -752,7 +759,9 @@ export default function Admin() {
 
       data: { subscription },
 
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+
+      if (event === "PASSWORD_RECOVERY") setRecuperandoSenha(true);
 
       setLoggedIn(!!session);
 
@@ -1146,48 +1155,6 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-  async function handleLogin(e: FormEvent) {
-
-    e.preventDefault();
-
-
-
-    setLoading(true);
-
-    setError("");
-
-
-
-    const { error } = await supabase.auth.signInWithPassword({
-
-      email,
-
-      password,
-
-    });
-
-
-
-    if (error) {
-
-      setError("E-mail ou senha incorretos.");
-
-      setLoading(false);
-
-      return;
-
-    }
-
-
-
-    setLoggedIn(true);
-
-    setLoading(false);
-
-  }
-
-
-
   async function handleLogout() {
 
     await supabase.auth.signOut();
@@ -1206,10 +1173,6 @@ async function deleteCakeRequest(request: CakeRequest) {
 
     setOrders([]);
     setCakeRequests([]);
-
-    setEmail("");
-
-    setPassword("");
 
     setEditingProduct(null);
 
@@ -2295,6 +2258,19 @@ async function deleteCakeRequest(request: CakeRequest) {
     [cakeRequests]
   );
 
+  if (recuperandoSenha) {
+    return (
+      <LoginScreen
+        modoInicial="nova-senha"
+        aoTrocarSenha={() => {
+          setRecuperandoSenha(false);
+          window.history.replaceState(null, "", window.location.pathname);
+          if (!storeInfo) void loadStoreInfo();
+        }}
+      />
+    );
+  }
+
   // Anti-flash (bug 21/12): sem loja/plano carregados, NUNCA renderiza painel
   // (antes caía no Básico antigo por um instante). Loading neutro nas cores
   // da loja até o painel certo estar pronto.
@@ -2328,140 +2304,8 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
   if (!loggedIn) {
-
-    return (
-
-      <div className="min-h-screen bg-[#fffaf5] flex items-center justify-center px-4">
-
-        <div className="w-full max-w-md bg-white rounded-3xl shadow-lg p-8">
-
-          <div className="text-center mb-8">
-
-            <p className="text-sm text-[var(--loja-primary)] font-semibold mb-2">
-
-              Maré de Doçuras
-
-            </p>
-
-
-
-            <h1 className="text-3xl font-bold text-[#333]">
-
-              Painel Administrativo
-
-            </h1>
-
-
-
-            <p className="text-gray-500 mt-2">
-
-              Entre para gerenciar a loja.
-
-            </p>
-
-          </div>
-
-
-
-          <form onSubmit={handleLogin} className="space-y-5">
-
-            <div>
-
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-
-                E-mail
-
-              </label>
-
-
-
-              <input
-
-                type="email"
-
-                value={email}
-
-                onChange={(e) => setEmail(e.target.value)}
-
-                placeholder="seu@email.com"
-
-                required
-
-                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
-
-              />
-
-            </div>
-
-
-
-            <div>
-
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-
-                Senha
-
-              </label>
-
-
-
-              <input
-
-                type="password"
-
-                value={password}
-
-                onChange={(e) => setPassword(e.target.value)}
-
-                placeholder="••••••••"
-
-                required
-
-                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--loja-primary)]"
-
-              />
-
-            </div>
-
-
-
-            {error && (
-
-              <p className="text-sm text-red-500 text-center">
-
-                {error}
-
-              </p>
-
-            )}
-
-
-
-            <button
-
-              type="submit"
-
-              disabled={loading}
-
-              className="w-full rounded-xl bg-[var(--loja-primary)] text-white py-3 font-semibold hover:opacity-90 transition disabled:opacity-50"
-
-            >
-
-              {loading ? "Entrando..." : "Entrar"}
-
-            </button>
-
-          </form>
-
-        </div>
-
-      </div>
-
-    );
-
+    return <LoginScreen />;
   }
-
-
 
   return (
 

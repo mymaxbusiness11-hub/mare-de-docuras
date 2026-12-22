@@ -125,7 +125,7 @@ export default function Configuracoes({ store, dark, onSaved }: { store: StoreIn
   const card = dark ? "pv-card !p-4 sm:!p-5" : "rounded-2xl border border-[var(--loja-border)] bg-white p-4 sm:p-5";
   const label = dark ? "text-[11px] uppercase tracking-wide font-bold text-[#76716a]" : "text-[11px] uppercase tracking-wide font-bold text-gray-400";
   const sub = dark ? "text-[13px] text-[#7a6a63] mt-1" : "text-[13px] text-gray-500 mt-1";
-  const input = dark ? "pv-input" : "w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm";
+  const input = dark ? "pv-input" : "w-full min-w-0 rounded-xl border border-gray-200 px-3 py-2.5 text-sm";
 
   if (loading) return (
     <div className="grid gap-3 xl:grid-cols-2" role="status" aria-label="Carregando configurações">
@@ -142,7 +142,7 @@ export default function Configuracoes({ store, dark, onSaved }: { store: StoreIn
   // Duas colunas de pilhas no PC, sem buraco embaixo de card curto.
   return (
     <div>
-      <div className="grid gap-3 xl:grid-cols-2 xl:gap-4 items-start">
+      <div className="grid gap-3 xl:grid-cols-2 xl:gap-4 items-start min-w-0">
         <div className="space-y-3 min-w-0">
           {/* Seu plano */}
           <div className={card}>
@@ -165,7 +165,7 @@ export default function Configuracoes({ store, dark, onSaved }: { store: StoreIn
           {/* Link da loja: QR arredondado + copiar */}
           <div className={card}>
             <p className={label}>Link da loja</p>
-            <div className="flex flex-wrap items-center gap-4 mt-2">
+            <div className="flex flex-col min-[420px]:flex-row min-[420px]:items-center gap-4 mt-2 min-w-0">
               <RoundedQRCode value={lojaUrl} size={112} />
               <div className="min-w-0 flex-1">
                 <h3 className="font-extrabold">🔗 Cardápio da {store.name}</h3>
@@ -201,13 +201,13 @@ export default function Configuracoes({ store, dark, onSaved }: { store: StoreIn
                   const d = hours[key] ?? { open: "09:00", close: "18:00", closed: false };
                   const set = (patch: Partial<Day>) => setHours((h) => ({ ...h, [key]: { ...d, ...patch } }));
                   return (
-                    <div key={key} className={`grid grid-cols-[46px_minmax(0,1fr)_auto_minmax(0,1fr)_auto] sm:grid-cols-[92px_minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto] items-center gap-1.5 sm:gap-2 ${d.closed ? "opacity-60" : ""}`}>
+                    <div key={key} className={`grid grid-cols-[38px_minmax(0,1fr)_auto_minmax(0,1fr)_auto] sm:grid-cols-[92px_minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto] items-center gap-1.5 sm:gap-2 ${d.closed ? "opacity-60" : ""}`}>
                       <span className="text-sm font-bold truncate"><span className="sm:hidden">{name.slice(0, 3)}</span><span className="hidden sm:inline">{name}</span></span>
                       <input type="time" aria-label={`${name} abre`} value={d.open} disabled={d.closed}
-                        onChange={(e) => set({ open: e.target.value })} className={`${input} !px-1.5 !py-2 text-xs sm:text-[13px] disabled:opacity-40`} />
+                        onChange={(e) => set({ open: e.target.value })} className={`${input} !px-1 !py-2 text-xs sm:text-[13px] disabled:opacity-40`} />
                       <span className="text-xs text-[#9a8a83]">às</span>
                       <input type="time" aria-label={`${name} fecha`} value={d.close} disabled={d.closed}
-                        onChange={(e) => set({ close: e.target.value })} className={`${input} !px-1.5 !py-2 text-xs sm:text-[13px] disabled:opacity-40`} />
+                        onChange={(e) => set({ close: e.target.value })} className={`${input} !px-1 !py-2 text-xs sm:text-[13px] disabled:opacity-40`} />
                       <Toggle on={!d.closed} onClick={() => set({ closed: !d.closed })} label={`${name} ${d.closed ? "fechado" : "aberto"}`} />
                       <span className="hidden sm:inline text-xs font-bold w-14">{d.closed ? "Fechado" : "Aberto"}</span>
                     </div>
@@ -316,7 +316,7 @@ export default function Configuracoes({ store, dark, onSaved }: { store: StoreIn
       {msg && <p className={`mt-3 text-sm font-semibold rounded-xl px-4 py-3 ${msg.startsWith("✅") ? "text-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_12%,white)] border border-[color-mix(in_srgb,var(--loja-secondary)_35%,white)]" : "text-red-500 bg-[rgba(239,68,68,.1)] border border-[rgba(239,68,68,.35)]"}`}>{msg}</p>}
       <div className="sticky bottom-24 lg:bottom-4 z-30 mt-3">
         <button type="button" onClick={save} disabled={saving}
-          className="w-full rounded-2xl py-3.5 text-white font-extrabold shadow-lg disabled:opacity-50" style={{ background: "var(--loja-primary)" }}>
+          className="w-full max-w-full rounded-2xl py-3.5 px-3 text-white font-extrabold shadow-lg disabled:opacity-50 break-words" style={{ background: "var(--loja-primary)" }}>
           {saving ? "Salvando…" : "Salvar configurações"}
         </button>
       </div>

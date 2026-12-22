@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { StoreInfo } from "./Intermediario";
+import { CopyButton, NumberTicker } from "./components/componentes15";
+import { toast } from "sonner";
 
 // Três painéis separados por plano: shell, navegação e entrada próprios.
 // A roupa (logo/cores/fonte) é sempre da loja; a estrutura é que evolui.
@@ -61,10 +63,32 @@ export function BasicoPanel({ store, section, onNavigate, newOrders, pendingCake
     { key: "cakes", icon: "🎂", label: "Bolos", badge: pendingCakes },
     { key: "settings", icon: "⚙️", label: "Configurações" },
   ];
+  const lojaUrl = store?.slug && typeof window !== "undefined" ? window.location.origin + "/" + store.slug : "";
   return (
-    <div>
+    <div className="min-w-0">
       <div className="mb-4"><StoreHeader store={store} selo="Painel da loja" /></div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 lg:gap-4 mb-6 lg:mb-8">
+      {/* Resumo simples do Básico: contador animado + copiar link (sem gráfico — isso é do Intermediário) */}
+      <div className="entrada-suave grid grid-cols-2 gap-2 sm:gap-3 mb-4">
+        <div className="rounded-2xl border border-[var(--loja-border)] bg-[var(--loja-soft)] p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-500">Pedidos novos</p>
+          <p className="text-2xl sm:text-3xl font-extrabold text-[var(--loja-primary)] leading-tight"><NumberTicker value={newOrders} /></p>
+          <p className="text-xs text-gray-500">esperando serem vistos</p>
+        </div>
+        <div className="rounded-2xl border border-[var(--loja-border)] bg-[var(--loja-soft)] p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] font-extrabold uppercase tracking-wide text-gray-500">Bolos aguardando</p>
+          <p className="text-2xl sm:text-3xl font-extrabold text-[var(--loja-primary)] leading-tight"><NumberTicker value={pendingCakes} /></p>
+          <p className="text-xs text-gray-500">pedidos de bolo personalizado</p>
+        </div>
+        {lojaUrl && (
+          <div className="col-span-2 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--loja-border)] bg-white p-3 sm:p-4 min-w-0">
+            <p className="min-w-0 flex-1 text-sm font-bold break-all">🔗 {lojaUrl}</p>
+            <CopyButton text={lojaUrl} label="Copiar link da loja" className="shrink-0"
+              onCopied={() => toast.success("Link da loja copiado.")}
+              onError={() => toast.error("O navegador não deixou copiar o link.")} />
+          </div>
+        )}
+      </div>
+      <div className="entrada-suave entrada-suave-2 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 lg:gap-4 mb-6 lg:mb-8">
         {items.map((it) => (
           <button key={it.key} onClick={() => onNavigate(it.key)}
             className={`rounded-2xl px-2 py-3 text-[15px] sm:px-3 sm:py-4 lg:py-5 lg:text-base font-bold transition ${section === it.key ? "bg-[var(--loja-primary)] text-white shadow-sm" : "bg-[var(--loja-soft)] text-gray-700 border border-[var(--loja-border)]"}`}>

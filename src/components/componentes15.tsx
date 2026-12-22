@@ -164,13 +164,13 @@ export function StoreStatusSelector({ open, busy, onChange, compact = false }:
   { open: boolean; busy?: boolean; onChange: (open: boolean) => void; compact?: boolean }) {
   return (
     <div role="group" aria-label="Status da loja"
-      className={`relative grid grid-cols-2 rounded-full border border-[var(--loja-border)] bg-[var(--loja-soft)] p-1 ${compact ? "w-[196px]" : "w-full max-w-[320px]"}`}>
+      className={`relative grid grid-cols-2 rounded-full border border-[var(--loja-border)] bg-[var(--loja-soft)] p-1 ${compact ? "w-full min-w-0 sm:w-[196px]" : "w-full max-w-[320px]"}`}>
       <span aria-hidden className="absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-full shadow transition-all duration-300"
         style={{ left: open ? 4 : "calc(50% + 0px)", background: open ? "#16a34a" : "#6b7280" }} />
       {([true, false] as const).map((v) => (
         <button key={String(v)} type="button" disabled={busy || open === v} aria-pressed={open === v}
           onClick={() => onChange(v)}
-          className={`relative z-10 rounded-full px-3 ${compact ? "py-1.5 text-xs" : "py-2.5 text-sm"} font-extrabold whitespace-nowrap transition disabled:cursor-default ${open === v ? "text-white" : "text-[#7a6a63]"}`}>
+          className={`relative z-10 min-w-0 truncate rounded-full px-2 ${compact ? "py-1.5 text-xs" : "py-2.5 text-sm"} font-extrabold whitespace-nowrap transition disabled:cursor-default ${open === v ? "text-white" : "text-[#7a6a63]"}`}>
           {v ? "● Aberta" : "Fechada"}
         </button>
       ))}

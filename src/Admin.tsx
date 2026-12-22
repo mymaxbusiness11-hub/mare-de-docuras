@@ -2469,7 +2469,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       {/* Papel da comanda 58mm (portal no body, oculto na tela) */}
       <Comanda order={comandaOrder} storeName={storeInfo?.name ?? "Sua loja"} copies={printSecondCopy ? 2 : 1} />
-      <Toaster position="top-center" richColors closeButton toastOptions={{ style: { borderColor: "var(--loja-border)", fontFamily: "var(--loja-font)" } }} />
+      <Toaster position="top-center" richColors closeButton style={{ maxWidth: "calc(100vw - 24px)" }} toastOptions={{ style: { borderColor: "var(--loja-border)", fontFamily: "var(--loja-font)", maxWidth: "calc(100vw - 24px)" } }} />
 
       <div className="admin-shell w-full max-w-none mx-auto min-w-0">
 
@@ -2481,19 +2481,19 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-          {!isIntermediario && (<div className="flex items-center justify-between gap-3 mb-6">
+          {!isIntermediario && (<div className="flex flex-col gap-4 mb-6 sm:flex-row sm:items-center sm:justify-between min-w-0">
 
-            <div>
+            <div className="min-w-0">
 
-              <p className="text-sm text-[var(--loja-primary)] font-semibold">
+              <p className="text-sm text-[var(--loja-primary)] font-semibold truncate">
 
-                Maré de Doçuras
+                {storeInfo?.name ?? "Sua loja"}
 
               </p>
 
 
 
-              <h1 className="text-2xl sm:text-3xl font-bold text-[#333] mt-1">
+              <h1 className="text-2xl sm:text-3xl font-bold text-[#333] mt-1 break-words">
 
                 Painel Administrativo
 
@@ -2511,16 +2511,18 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-            <div className="flex items-center gap-2 flex-wrap justify-end">
+            <div className="flex items-center gap-2 flex-wrap w-full min-w-0 sm:w-auto sm:justify-end">
 
-              <StoreStatusSelector compact open={storeOpen} busy={loadingStoreStatus}
-                onChange={(v) => void toggleStoreStatus(v)} />
+              <div className="w-full min-w-0 sm:w-auto">
+                <StoreStatusSelector compact open={storeOpen} busy={loadingStoreStatus}
+                  onChange={(v) => void toggleStoreStatus(v)} />
+              </div>
 
 
 
               <button
                 onClick={toggleSound}
-                className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                className={`flex-1 sm:flex-none rounded-xl px-3 py-2.5 text-xs font-bold transition ${
                   soundEnabled
                     ? "bg-green-600 text-white hover:bg-green-700"
                     : "bg-[var(--loja-primary)] text-white hover:opacity-90"
@@ -2542,7 +2544,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                 onClick={handleLogout}
 
-                className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                className="flex-1 sm:flex-none rounded-xl border border-gray-200 px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
 
               >
 
@@ -3678,7 +3680,15 @@ async function deleteCakeRequest(request: CakeRequest) {
 
               {isIntermediario
                 ? <PreviaHeader title="Configurações" sub="Tudo do Básico, no mesmo lugar de sempre — só mais arrumado." />
-                : (<div className="mb-5"><h2 className="text-xl font-bold text-[#333]">Configurações</h2><p className="text-sm text-gray-500 mt-1">Informações e configurações do painel.</p></div>)}
+                : (<div className="mb-5 min-w-0">
+                    <h2 className="text-xl font-bold text-[#333]">Configurações</h2>
+                    <p className="text-sm text-gray-500 mt-1">Uma coisa de cada vez, na ordem: loja aberta, som, pagamentos, avisos e os detalhes da loja. Toque num passo pra ir direto.</p>
+                    <nav aria-label="Passos das configurações" className="mt-3 flex flex-wrap gap-1.5">
+                      {([["1 · Loja aberta","cfg-status"],["2 · Som","cfg-som"],["3 · Pagamentos","cfg-pagamentos"],["4 · Avisos no celular","cfg-avisos"],["5 · Detalhes da loja","cfg-detalhes"]] as [string,string][]).map(([label,id]) => (
+                        <a key={id} href={"#"+id} className="rounded-full border border-[var(--loja-border)] bg-[var(--loja-soft)] px-3 py-1.5 text-xs font-extrabold text-gray-700">{label}</a>
+                      ))}
+                    </nav>
+                  </div>)}
 
 
 
@@ -3686,13 +3696,13 @@ async function deleteCakeRequest(request: CakeRequest) {
                   conta de pagamento e avisos no celular mais pra cima, acima da impressora de balcão. */}
               <div className="grid gap-3 xl:grid-cols-2 items-start mb-3">
 
-                <div className={`rounded-2xl border p-4 sm:p-5 ${storeOpen ? "border-green-100 bg-green-50" : "border-red-100 bg-red-50"}`}>
+                <div id="cfg-status" className={`scroll-mt-4 rounded-2xl border p-4 sm:p-5 min-w-0 ${storeOpen ? "border-green-100 bg-green-50" : "border-red-100 bg-red-50"}`}>
 
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
 
                     <div>
 
-                      <p className={`text-xs font-bold uppercase tracking-wide ${storeOpen ? "text-green-700" : "text-red-700"}`}>Status da loja</p>
+                      <p className={`text-xs font-bold uppercase tracking-wide ${storeOpen ? "text-green-700" : "text-red-700"}`}>{isIntermediario ? "Status da loja" : "1 · Status da loja"}</p>
 
                       <h3 className={`text-xl font-bold mt-1 ${storeOpen ? "text-green-800" : "text-red-800"}`}>
 
@@ -3717,9 +3727,9 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-                {isIntermediario && (
-                <div className="rounded-2xl border border-[var(--loja-border)] bg-white p-4 sm:p-5">
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">Som do painel</p>
+                {(
+                <div id="cfg-som" className="scroll-mt-4 rounded-2xl border border-[var(--loja-border)] bg-white p-4 sm:p-5 min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">{isIntermediario ? "Som do painel" : "2 · Som do painel"}</p>
                   <h3 className="font-bold text-gray-800 mt-1">{soundEnabled ? "🔔 Som de pedido novo ligado" : "🔕 Som de pedido novo desligado"}</h3>
                   <p className="text-sm text-gray-500 mt-1">Com o painel aberto, pedido novo apita até ser visto (para sozinho em 5 minutos).</p>
                   <div className="flex flex-wrap gap-2 mt-4">
@@ -3733,9 +3743,9 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-                <div className="rounded-2xl border border-gray-100 bg-white p-5">
+                <div id="cfg-pagamentos" className="scroll-mt-4 rounded-2xl border border-gray-100 bg-white p-4 sm:p-5 min-w-0">
 
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">Pagamentos online</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">{isIntermediario ? "Pagamentos online" : "3 · Pagamentos online"}</p>
 
                   <h3 className="font-bold text-gray-800 mt-1">Conta Mercado Pago da loja</h3>
 
@@ -3769,7 +3779,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     disabled={connectingMercadoPago}
 
-                    className="rounded-xl px-5 py-3 text-sm font-bold text-white bg-[#009ee3] hover:bg-[#0088c7] transition disabled:opacity-50 mt-4"
+                    className="w-full sm:w-auto rounded-xl px-5 py-3 text-sm font-bold text-white bg-[#009ee3] hover:bg-[#0088c7] transition disabled:opacity-50 mt-4 break-words"
 
                   >
 
@@ -3782,9 +3792,9 @@ async function deleteCakeRequest(request: CakeRequest) {
 
 
 
-                <div className="rounded-2xl border border-gray-100 bg-white p-5">
+                <div id="cfg-avisos" className="scroll-mt-4 rounded-2xl border border-gray-100 bg-white p-4 sm:p-5 min-w-0">
 
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">Avisos no celular</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--loja-primary)]">{isIntermediario ? "Avisos no celular" : "4 · Avisos no celular"}</p>
 
                   <h3 className="font-bold text-gray-800 mt-1">Pedido novo apita no seu celular</h3>
 
@@ -3848,7 +3858,10 @@ async function deleteCakeRequest(request: CakeRequest) {
 
               </div>
 
-              {storeInfo && <div className="mb-3"><Configuracoes store={storeInfo} dark={isIntermediario} onSaved={loadStoreInfo} /></div>}
+              {storeInfo && <div id="cfg-detalhes" className="scroll-mt-4 mb-3 min-w-0">
+                {!isIntermediario && (<div className="mb-3"><h3 className="text-base font-extrabold text-[#333]">5 · Detalhes da loja</h3><p className="text-sm text-gray-500 mt-0.5">Plano, link com QR, horário, formas de pagamento na entrega e impressora — salve no botão do fim da tela.</p></div>)}
+                <Configuracoes store={storeInfo} dark={isIntermediario} onSaved={loadStoreInfo} />
+              </div>}
 
             </>
 

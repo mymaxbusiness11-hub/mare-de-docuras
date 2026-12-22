@@ -172,3 +172,13 @@ html:has(.admin-dark),body:has(.admin-dark){background:var(--loja-bg)}
 img, svg, video, canvas { max-width: 100%; }
 input, select, textarea { min-width: 0; max-width: 100%; }
 h1, h2, h3, h4, p, span, label, button { overflow-wrap: break-word; }
+
+/* Entrada suave (Magic UI Blur Fade, recriada) — Básico e cards */
+@keyframes entrada-suave { from { opacity: 0; filter: blur(6px); transform: translateY(8px); } to { opacity: 1; filter: blur(0); transform: none; } }
+.entrada-suave { animation: entrada-suave .55s cubic-bezier(.22,1,.36,1) both; }
+.entrada-suave-2 { animation-delay: .08s; }
+.entrada-suave-3 { animation-delay: .16s; }
+@media (prefers-reduced-motion: reduce) { .entrada-suave { animation: none; } }
+/* Trava anti-estouro: mídia e campos nunca passam da tela */
+img, svg, video { max-width: 100%; }
+input, select, textarea { min-width: 0; max-width: 100%; }

@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Admin from "./Admin";
 import Convite from "./Convite";
-import logoUrl from "./imports/ChatGPT_Image_24_de_set._de_2026__16_49_11.png";
-import boloFlamengo from "./imports/IMG_7341.jpeg";
-import boloAniversario from "./imports/IMG_7342.jpeg";
-import boloAzul from "./imports/IMG_7343.jpeg";
+// Fotos do hero vêm dos produtos cadastrados (24/12): os arquivos locais
+// antigos eram ponteiros Git LFS e quebravam fora do GitHub/Vercel.
 import { supabase } from "./lib/supabase";
 
 
@@ -44,6 +42,25 @@ function normalizeWhatsapp(value: string | null | undefined): string | null {
   if (digits.length === 10 || digits.length === 11) return `55${digits}`;
   return null;
 }
+
+// Imagem leve (acabamento 24/12): foto do Storage do Supabase sai em WebP
+// no tamanho da tela (167 KB -> ~14 KB medido); outra origem fica como está
+// e o onError volta pra original se a transformação falhar.
+function imagemLeve(url: string | null | undefined, largura: number): string {
+  if (!url) return "";
+  const marcador = "/storage/v1/object/public/";
+  const i = url.indexOf(marcador);
+  if (i < 0) return url;
+  const base = url.slice(0, i) + "/storage/v1/render/image/public/" + url.slice(i + marcador.length);
+  return `${base}${base.includes("?") ? "&" : "?"}width=${largura}&quality=75`;
+}
+function fotoFallback(original: string | null | undefined) {
+  return (e: { currentTarget: HTMLImageElement }) => {
+    if (original && e.currentTarget.src !== original) e.currentTarget.src = original;
+  };
+}
+const semAcento = (v: string) =>
+  v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 function slugLabel(slug: string): string {
   return slug
@@ -295,6 +312,148 @@ const money = (value: number) =>
     currency: "BRL",
   });
 
+/* ============================================================
+   INTERATIVIDADE DO CARDÁPIO (24/12/2026, pedido do Guilherme)
+   Peças no espírito das bibliotecas MIT já aprovadas — Magic UI
+   (Blur Fade, Number Ticker, Confetti), Spell UI (Copy Button) e
+   shadcn (toast) — recriadas leves, sem biblioteca nova pesada:
+   só CSS/WAAPI/IntersectionObserver, cores da loja (--loja-*),
+   prefers-reduced-motion respeitado em todas.
+   ============================================================ */
+const semMovimento = () =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Contador animado (Magic UI Number Ticker, recriado) */
+function NumeroAnimado({ value, format }: { value: number; format: (v: number) => string }) {
+  const [shown, setShown] = useState(value);
+  const fromRef = useRef(value);
+  useEffect(() => {
+    const from = fromRef.current;
+    if (semMovimento() || from === value) { setShown(value); fromRef.current = value; return; }
+    const start = performance.now(); const dur = 550; let raf = 0;
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - start) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      setShown(from + (value - from) * eased);
+      if (k < 1) raf = requestAnimationFrame(tick); else fromRef.current = value;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span className="tabular-nums">{format(shown)}</span>;
+}
+
+/* Confete nas cores da loja ao confirmar pagamento (Magic UI Confetti,
+   recriado em canvas próprio — ~zero peso no cardápio, sem biblioteca). */
+function ConfeteSucesso() {
+  useEffect(() => {
+    if (semMovimento()) return;
+    const root = getComputedStyle(document.documentElement);
+    const cores = [
+      root.getPropertyValue("--loja-primary").trim() || "#E85E69",
+      root.getPropertyValue("--loja-secondary").trim() || "#079FA6",
+      "#ffffff", "#f6c453",
+    ];
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:fixed;inset:0;z-index:9999;pointer-events:none";
+    canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+    document.body.appendChild(canvas);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { canvas.remove(); return; }
+    type P = { x: number; y: number; vx: number; vy: number; s: number; r: number; vr: number; c: string };
+    const partes: P[] = [];
+    const jato = (ox: number, oy: number, ang: number) => {
+      for (let i = 0; i < 55; i++) {
+        const a = ang + (Math.random() - 0.5) * 1.15;
+        const v = 7 + Math.random() * 7;
+        partes.push({
+          x: ox * canvas.width, y: oy * canvas.height,
+          vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+          s: 5 + Math.random() * 6, r: Math.random() * Math.PI,
+          vr: (Math.random() - 0.5) * 0.3,
+          c: cores[i % cores.length],
+        });
+      }
+    };
+    jato(0.5, 0.68, -Math.PI / 2);
+    const t1 = setTimeout(() => jato(0.02, 0.82, -Math.PI / 3), 180);
+    const t2 = setTimeout(() => jato(0.98, 0.82, (-2 * Math.PI) / 3), 320);
+    let raf = 0; const inicio = performance.now();
+    const desenha = (t: number) => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const q of partes) {
+        q.vy += 0.22; q.vx *= 0.99; q.x += q.vx; q.y += q.vy; q.r += q.vr;
+        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.r);
+        ctx.fillStyle = q.c; ctx.fillRect(-q.s / 2, -q.s / 4, q.s, q.s / 2);
+        ctx.restore();
+      }
+      if (t - inicio < 2400) raf = requestAnimationFrame(desenha);
+      else canvas.remove();
+    };
+    raf = requestAnimationFrame(desenha);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t1); clearTimeout(t2); canvas.remove(); };
+  }, []);
+  return null;
+}
+
+/* Compartilhar/copiar link da loja (Spell UI Copy Button, recriado) */
+function BotaoCompartilharLoja({ storeName }: { storeName: string }) {
+  const [estado, setEstado] = useState<"idle" | "copiado" | "erro">("idle");
+  const agir = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: storeName, text: `Cardápio digital da ${storeName}`, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setEstado("copiado");
+    } catch {
+      try { await navigator.clipboard.writeText(url); setEstado("copiado"); }
+      catch { setEstado("erro"); }
+    }
+    setTimeout(() => setEstado("idle"), 2400);
+  };
+  return (
+    <button type="button" onClick={() => void agir()} aria-live="polite"
+      className="toque inline-flex items-center gap-1.5 rounded-full border border-[var(--loja-line)] bg-white px-4 py-2.5 text-sm font-bold text-[var(--loja-primary)] shadow-sm transition hover:-translate-y-0.5">
+      {estado === "copiado" ? "✅ Link copiado!" : estado === "erro" ? "Não deu pra copiar" : "🔗 Compartilhar cardápio"}
+    </button>
+  );
+}
+
+/* Bolinha com a foto do produto voando até a sacola (microinteração) */
+function voarParaSacola(imagem: string | null | undefined) {
+  if (semMovimento()) return;
+  const origem = document.activeElement instanceof HTMLElement
+    ? document.activeElement.getBoundingClientRect() : null;
+  const destino = document.getElementById("sacola-topo")?.getBoundingClientRect();
+  if (!origem || !destino) return;
+  const bolinha = document.createElement("div");
+  bolinha.setAttribute("aria-hidden", "true");
+  bolinha.style.cssText = [
+    "position:fixed", "z-index:9998", "pointer-events:none",
+    "width:44px", "height:44px", "border-radius:9999px",
+    "border:3px solid #fff", "box-shadow:0 10px 24px rgba(0,0,0,.25)",
+    `left:${origem.left + origem.width / 2 - 22}px`,
+    `top:${origem.top + origem.height / 2 - 22}px`,
+    imagem
+      ? `background:url("${imagemLeve(imagem, 160)}") center/cover`
+      : "background:var(--loja-primary)",
+  ].join(";");
+  document.body.appendChild(bolinha);
+  const dx = destino.left + destino.width / 2 - (origem.left + origem.width / 2);
+  const dy = destino.top + destino.height / 2 - (origem.top + origem.height / 2);
+  const anim = bolinha.animate([
+    { transform: "translate(0,0) scale(1)", opacity: 1 },
+    { transform: `translate(${dx * 0.55}px,${dy - 90}px) scale(.82)`, opacity: 1, offset: 0.55 },
+    { transform: `translate(${dx}px,${dy}px) scale(.18)`, opacity: 0.55 },
+  ], { duration: 680, easing: "cubic-bezier(.22,1,.36,1)" });
+  anim.onfinish = () => bolinha.remove();
+  setTimeout(() => bolinha.remove(), 900);
+}
+
 function getProductBasePrice(product: Product) {
   if (
     product.promo_active &&
@@ -382,6 +541,108 @@ return (
   );
 }
 
+// Animação do topo (24/12/2026, correção dele: tirou a vitrine que
+// "empiriquitou" — nada de comprar/pedir aqui, isso já tem promoção/
+// destaque embaixo). Só movimento: palavra girando na headline
+// (aparece, sai, entra), sublinhado desenhando e formas flutuando
+// nas cores da loja. Leve, reduced-motion parado.
+function PalavraGirando({ palavras }: { palavras: string[] }) {
+  return (
+    <span className="palavra-gira" aria-label={palavras[0]}>
+      <span className="palavra-gira-trilho" aria-hidden="true">
+        {[...palavras, palavras[0]].map((palavra, i) => (
+          <span key={i} className="palavra-gira-item">{palavra}</span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+// Foto principal do hero passando sozinha (pedido dele 24/12 22:37):
+// carrossel automático suave das fotos reais dos produtos, pausa ao
+// toque/hover e parado com reduced-motion.
+function FotoHeroCarrossel({ fotos }: { fotos: Product[] }) {
+  const [atual, setAtual] = useState(0);
+  const [pausado, setPausado] = useState(false);
+  const retomaRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (fotos.length < 2 || pausado || semMovimento()) return;
+    const t = window.setInterval(() => {
+      if (!document.hidden) setAtual((i) => (i + 1) % fotos.length);
+    }, 3500);
+    return () => window.clearInterval(t);
+  }, [fotos.length, pausado]);
+
+  useEffect(() => () => {
+    if (retomaRef.current) window.clearTimeout(retomaRef.current);
+  }, []);
+
+  const pausar = () => {
+    if (retomaRef.current) window.clearTimeout(retomaRef.current);
+    setPausado(true);
+  };
+  const retomarDepois = () => {
+    if (retomaRef.current) window.clearTimeout(retomaRef.current);
+    retomaRef.current = window.setTimeout(() => setPausado(false), 4000);
+  };
+
+  if (!fotos.length) {
+    return (
+      <span aria-hidden="true" className="grid h-full w-full place-items-center bg-[var(--loja-soft)] font-display text-5xl text-[var(--loja-primary)]">♥</span>
+    );
+  }
+
+  return (
+    <div
+      className="absolute inset-0"
+      onTouchStart={pausar}
+      onTouchEnd={retomarDepois}
+      onMouseEnter={pausar}
+      onMouseLeave={retomarDepois}
+    >
+      {fotos.map((foto, i) => (
+        <img
+          key={`${foto.id}-${i}`}
+          src={imagemLeve(foto.image, 640)}
+          onError={fotoFallback(foto.image)}
+          alt={i === atual ? foto.name : ""}
+          aria-hidden={i !== atual}
+          loading={i === 0 ? "eager" : "lazy"}
+          className={`absolute inset-0 h-full w-full object-cover transition-[opacity,transform] duration-1000 ease-out ${
+            i === atual ? "scale-[1.05] opacity-100" : "scale-100 opacity-0"
+          }`}
+        />
+      ))}
+      {fotos.length > 1 && (
+        <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5" aria-hidden="true">
+          {fotos.map((_, i) => (
+            <span
+              key={i}
+              className={`h-1.5 rounded-full bg-white shadow-sm transition-all duration-500 ${
+                i === atual ? "w-4 opacity-100" : "w-1.5 opacity-60"
+              }`}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FormasFlutuando() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      <span className="flutua flutua-1">♥</span>
+      <span className="flutua flutua-2" />
+      <span className="flutua flutua-3">✦</span>
+      <span className="flutua flutua-4" />
+      <span className="flutua flutua-5">♥</span>
+      <span className="flutua flutua-6" />
+    </div>
+  );
+}
+
 function Header({
   onCart,
   storeOpen,
@@ -390,8 +651,10 @@ function Header({
   storeLogo,
   whatsappNumber,
   isMare,
+  itemCount,
 }: {
   onCart: () => void;
+  itemCount: number;
   storeOpen: boolean;
   storeSettings: PublicStoreSettings | null;
   storeName: string;
@@ -400,19 +663,20 @@ function Header({
   isMare: boolean;
 }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-[#E9DDD1]/80 bg-[color-mix(in_srgb,var(--loja-bg)_95%,transparent)] backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-[var(--loja-line)] bg-[color-mix(in_srgb,var(--loja-bg)_95%,transparent)] backdrop-blur-xl">
       <div className="mx-auto flex h-[76px] max-w-7xl items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-2.5">
-          {storeLogo || isMare ? (
+          {storeLogo ? (
             <img
-              src={storeLogo ?? logoUrl}
+              src={imagemLeve(storeLogo, 160)}
+              onError={fotoFallback(storeLogo)}
               alt={storeName}
-              className="h-14 w-14 shrink-0 rounded-2xl object-cover shadow-[0_5px_18px_rgba(232,94,105,.14)]"
+              className="h-14 w-14 shrink-0 rounded-full border-2 border-white object-cover shadow-[0_5px_18px_rgba(232,94,105,.2)]"
             />
           ) : (
             <span
               aria-hidden="true"
-              className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-[var(--loja-primary)] font-display text-2xl font-semibold text-white shadow-[0_5px_18px_rgba(0,0,0,.14)]"
+              className="grid h-14 w-14 shrink-0 place-items-center rounded-full border-2 border-white bg-[var(--loja-primary)] font-display text-2xl font-semibold text-white shadow-[0_5px_18px_rgba(0,0,0,.14)]"
             >
               {storeName.trim().charAt(0).toUpperCase() || "L"}
             </span>
@@ -421,7 +685,7 @@ function Header({
           <div className="min-w-0 leading-none">
             {isMare && storeName === NOME_MARE ? (
               <>
-                <strong className="font-display text-[22px] font-semibold text-[var(--loja-primary)]">
+                <strong className="font-display text-[24px] font-bold leading-none tracking-tight text-[var(--loja-primary)]">
                   Maré
                 </strong>
 
@@ -430,7 +694,7 @@ function Header({
                 </span>
               </>
             ) : (
-              <strong className="block max-w-[38vw] truncate font-display text-[22px] font-semibold text-[var(--loja-primary)] sm:max-w-[320px]">
+              <strong className="block max-w-[38vw] truncate font-display text-[24px] font-bold leading-none tracking-tight text-[var(--loja-primary)] sm:max-w-[320px]">
                 {storeName}
               </strong>
             )}
@@ -452,22 +716,29 @@ function Header({
             />
 
             {storeOpen ? "Loja aberta" : "Loja fechada"}
-            {storeSettings && <> · ⏱️ {storeSettings.prepMinutes} min{todayHoursLabel(storeSettings.openingHours) ? ` · ${todayHoursLabel(storeSettings.openingHours)}` : ""}</>}
+            {storeSettings && storeOpen && <> · ⏱️ {storeSettings.prepMinutes} min</>}
+            {storeSettings && todayHoursLabel(storeSettings.openingHours) ? ` · ${todayHoursLabel(storeSettings.openingHours)}` : ""}
           </span>
 
           <a
             href="#produtos"
-            className="hidden text-sm font-semibold text-[#675952] transition hover:text-[var(--loja-primary)] sm:block"
+            className="hidden text-sm font-semibold text-[var(--loja-muted)] transition hover:text-[var(--loja-primary)] sm:block"
           >
             Cardápio
           </a>
 
           <button
+            id="sacola-topo"
             onClick={onCart}
-            className="rounded-full bg-[var(--loja-secondary)] p-3 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
-            aria-label="Abrir meu pedido"
+            className="toque relative rounded-full bg-[var(--loja-secondary)] p-3 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
+            aria-label={itemCount > 0 ? `Abrir meu pedido, ${itemCount} ${itemCount === 1 ? "item" : "itens"}` : "Abrir meu pedido"}
           >
             <Icon name="bag" size={19} />
+            {itemCount > 0 && (
+              <span key={itemCount} className="pop absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full border-2 border-white bg-[var(--loja-primary)] px-1 text-[11px] font-extrabold leading-none text-white">
+                {itemCount}
+              </span>
+            )}
           </button>
 
           {whatsappNumber && (
@@ -495,9 +766,9 @@ function QuantitySelector({
   onChange: (value: number) => void;
 }) {
   return (
-    <div className="flex h-11 items-center rounded-full border border-[#E5D8CB] bg-white shadow-sm">
+    <div className="flex h-11 items-center rounded-full border border-[var(--loja-line)] bg-white shadow-sm">
       <button
-        className="grid h-11 w-11 place-items-center text-[var(--loja-primary)] transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] disabled:opacity-35"
+        className="toque grid h-11 w-11 place-items-center text-[var(--loja-primary)] transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] disabled:opacity-35"
         onClick={() => onChange(value - 1)}
         disabled={value <= 1}
         aria-label="Diminuir quantidade"
@@ -505,10 +776,10 @@ function QuantitySelector({
         <Icon name="minus" size={17} />
       </button>
 
-      <span className="w-8 text-center text-sm font-bold">{value}</span>
+      <span key={value} className="pop w-8 text-center text-sm font-bold tabular-nums">{value}</span>
 
       <button
-        className="grid h-11 w-11 place-items-center text-[var(--loja-primary)] transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
+        className="toque grid h-11 w-11 place-items-center text-[var(--loja-primary)] transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
         onClick={() => onChange(value + 1)}
         aria-label="Aumentar quantidade"
       >
@@ -522,10 +793,12 @@ function ProductCard({
   product,
   onAdd,
   storeOpen,
+  index = 0,
 }: {
   product: Product;
   onAdd: (product: Product) => void;
   storeOpen: boolean;
+  index?: number;
 }) {
   const basePrice = getProductBasePrice(product);
 
@@ -535,10 +808,21 @@ function ProductCard({
     Number(product.promo_price) > 0;
 
   return (
-    <article className="group overflow-hidden rounded-[24px] border border-[#EFE5DC] bg-white shadow-[0_7px_24px_rgba(112,78,59,0.07)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(112,78,59,0.12)]">
-      <div className="relative aspect-[1.12] overflow-hidden bg-[#f3ece6]">
+    <article
+      className="reveal group overflow-hidden rounded-[24px] border border-[var(--loja-line)] bg-white shadow-[0_7px_24px_rgba(112,78,59,0.07)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(112,78,59,0.12)]"
+      style={{ transitionDelay: `${(index % 8) * 45}ms` }}
+    >
+      <button
+        type="button"
+        disabled={product.soldOut || !storeOpen}
+        onClick={() => onAdd(product)}
+        aria-label={`Ver ${product.name}`}
+        className="relative block aspect-[1.12] w-full overflow-hidden bg-[var(--loja-soft)] text-left disabled:cursor-not-allowed"
+      >
         <img
-          src={product.image}
+          src={imagemLeve(product.image, 640)}
+          onError={fotoFallback(product.image)}
+          loading="lazy"
           alt={product.name}
           className={`h-full w-full object-cover transition duration-700 group-hover:scale-[1.06] ${
             product.soldOut ? "grayscale-[.35] opacity-70" : ""
@@ -580,19 +864,19 @@ function ProductCard({
             ESGOTADO
           </span>
         )}
-      </div>
+      </button>
 
       <div className="flex min-h-[202px] flex-col p-4 sm:p-5">
-        <h3 className="font-display text-[21px] font-semibold leading-tight text-[#3F3530] sm:text-2xl">
+        <h3 className="font-display text-[22px] font-bold leading-[1.05] tracking-tight text-[var(--loja-ink)] sm:text-[26px]">
           {product.name}
         </h3>
 
-        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#7D6D64] sm:text-sm">
+        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--loja-muted)] sm:text-sm">
           {product.description}
         </p>
 
         <div className="mt-auto pt-4">
-          <span className="block text-[11px] font-bold uppercase tracking-[.08em] text-[#9B8A80]">
+          <span className="block text-[11px] font-bold uppercase tracking-[.08em] text-[var(--loja-muted)]">
             a partir de
           </span>
 
@@ -605,7 +889,7 @@ function ProductCard({
               )}
 
               <strong
-                className={`block text-lg sm:text-xl ${
+                className={`block text-xl font-extrabold tracking-tight sm:text-2xl ${
                   isPromotion ? "text-[var(--loja-primary)]" : "text-[var(--loja-secondary)]"
                 }`}
               >
@@ -616,7 +900,7 @@ function ProductCard({
             <button
               disabled={product.soldOut || !storeOpen}
               onClick={() => onAdd(product)}
-              className="rounded-full bg-[var(--loja-primary)] px-3 py-2.5 text-[11px] font-extrabold text-white transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] sm:px-5 sm:text-sm"
+              className="toque rounded-full bg-[var(--loja-primary)] px-3 py-2.5 text-[11px] font-extrabold text-white shadow-[0_8px_18px_-8px_var(--loja-primary)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)] disabled:cursor-not-allowed disabled:bg-[#D8CEC7] sm:px-5 sm:text-sm"
             >
               {product.soldOut ? "Indisponível" : "Adicionar"}
             </button>
@@ -678,15 +962,15 @@ function ProductModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#332824]/50 p-0 backdrop-blur-[3px] sm:items-center sm:p-6"
+      className="fundo-esmaece fixed inset-0 z-50 flex items-end justify-center bg-[var(--loja-ink)]/50 p-0 backdrop-blur-[3px] sm:items-center sm:p-6"
       onMouseDown={(event) =>
         event.target === event.currentTarget && onClose()
       }
     >
-      <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-[30px] bg-[var(--loja-bg)] shadow-2xl sm:max-w-lg sm:rounded-[30px]">
+      <div className="sobe max-h-[92vh] w-full overflow-y-auto rounded-t-[30px] bg-[var(--loja-bg)] shadow-2xl sm:max-w-lg sm:rounded-[30px]">
         <div className="relative h-48 overflow-hidden sm:h-56">
           <img
-            src={product.image}
+            src={imagemLeve(product.image, 900)}
             alt=""
             className="h-full w-full object-cover"
           />
@@ -701,7 +985,7 @@ function ProductModal({
 
           <button
             onClick={onClose}
-            className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white text-[#4B403A] shadow-md transition hover:scale-105"
+            className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white text-[var(--loja-ink)] shadow-md transition hover:scale-105"
             aria-label="Fechar"
           >
             <Icon name="close" />
@@ -713,7 +997,7 @@ function ProductModal({
             Monte do seu jeito
           </p>
 
-          <h2 className="mt-1 font-display text-3xl font-semibold text-[#3F3530]">
+          <h2 className="mt-1 font-display text-3xl font-semibold text-[var(--loja-ink)]">
             {product.name}
           </h2>
 
@@ -739,7 +1023,7 @@ function ProductModal({
 
           {product.flavors && (
             <section className="mt-6">
-              <h3 className="mb-3 text-sm font-extrabold text-[#4B403A]">
+              <h3 className="mb-3 text-sm font-extrabold text-[var(--loja-ink)]">
                 Escolha o sabor
               </h3>
 
@@ -749,10 +1033,10 @@ function ProductModal({
                     key={item.name}
                     className={`flex items-center justify-between rounded-2xl border p-3.5 transition ${
                       item.soldOut
-                        ? "cursor-not-allowed bg-[#F3ECE6] opacity-55"
+                        ? "cursor-not-allowed bg-[var(--loja-soft)] opacity-55"
                         : flavor?.name === item.name
                         ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
-                        : "border-[#E7DBD1] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
+                        : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                     }`}
                   >
                     <span className="flex items-center gap-3 text-sm font-semibold">
@@ -783,7 +1067,7 @@ function ProductModal({
 
           {product.addOns && (
             <section className="mt-6">
-              <h3 className="mb-3 text-sm font-extrabold text-[#4B403A]">
+              <h3 className="mb-3 text-sm font-extrabold text-[var(--loja-ink)]">
                 Que tal um adicional?
               </h3>
 
@@ -794,7 +1078,7 @@ function ProductModal({
                     className={`flex cursor-pointer items-center justify-between rounded-2xl border p-3.5 transition ${
                       addOns.some((chosen) => chosen.name === item.name)
                         ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)]"
-                        : "border-[#E7DBD1] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
+                        : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                     }`}
                   >
                     <span className="flex items-center gap-3 text-sm font-semibold">
@@ -821,7 +1105,7 @@ function ProductModal({
 
           <div className="mt-7 flex items-center justify-between">
             <div>
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#94837A]">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--loja-muted)]">
                 Quantidade
               </span>
 
@@ -834,7 +1118,7 @@ function ProductModal({
             </div>
 
             <div className="text-right">
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#94837A]">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--loja-muted)]">
                 Total
               </span>
 
@@ -1054,6 +1338,9 @@ function applyStoreIdentity(settings: PublicStoreSettings) {
     root.setProperty("--loja-primary", primary);
     root.setProperty("--loja-soft", `color-mix(in srgb, ${primary} 10%, white)`);
     root.setProperty("--loja-border", `color-mix(in srgb, ${primary} 28%, white)`);
+    root.setProperty("--loja-ink", `color-mix(in srgb, ${primary} 20%, #241d1a)`);
+    root.setProperty("--loja-muted", `color-mix(in srgb, ${primary} 28%, #6f6259)`);
+    root.setProperty("--loja-line", `color-mix(in srgb, ${primary} 22%, white)`);
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", primary);
@@ -1067,11 +1354,50 @@ function applyStoreIdentity(settings: PublicStoreSettings) {
   if (settings.fontFamily?.trim()) {
     root.setProperty("--loja-font", `"${settings.fontFamily.trim()}", sans-serif`);
   }
-  if (settings.logoUrl) {
+  aplicarFaviconRedonda(settings.logoUrl, settings.name, primary);
+}
+
+// Favicon redonda pra toda loja (24/12): logo recortada em círculo sobre
+// fundo da cor da loja; sem logo (ou se ela falhar), inicial da loja.
+function aplicarFaviconRedonda(
+  logoUrl: string | null,
+  nome: string | null,
+  cor: string | null
+) {
+  const desenhar = (img: HTMLImageElement | null) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.beginPath();
+    ctx.arc(64, 64, 64, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = cor || "#E85E69";
+    ctx.fillRect(0, 0, 128, 128);
+    if (img) {
+      const escala = Math.max(128 / img.naturalWidth, 128 / img.naturalHeight);
+      const w = img.naturalWidth * escala;
+      const h = img.naturalHeight * escala;
+      ctx.drawImage(img, (128 - w) / 2, (128 - h) / 2, w, h);
+    } else {
+      ctx.fillStyle = "#fff";
+      ctx.font = "700 64px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText((nome?.trim().charAt(0) || "L").toUpperCase(), 64, 68);
+    }
+    const href = c.toDataURL("image/png");
+    document.querySelector('link[rel="icon"]')?.setAttribute("href", href);
     document
-      .querySelector('link[rel="icon"]')
-      ?.setAttribute("href", settings.logoUrl);
-  }
+      .querySelector('link[rel="apple-touch-icon"]')
+      ?.setAttribute("href", href);
+  };
+  if (!logoUrl) return desenhar(null);
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => desenhar(img);
+  img.onerror = () => desenhar(null);
+  img.src = logoUrl;
 }
 export function todayHoursLabel(hours: PublicStoreSettings["openingHours"]): string | null {
   if (!hours) return null;
@@ -2559,20 +2885,20 @@ Aguardo a confirmação da disponibilidade${
     const approved = cardResult.status === "approved";
     const pending = cardResult.status === "pending";
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--loja-ink)]/50 p-4 backdrop-blur-[3px]">
         <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[var(--loja-bg)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
-          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
+          <div className="flex items-center justify-between border-b border-[var(--loja-line)] px-4 py-3 sm:px-7 sm:py-5">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">
                 Pagamento via cartão
               </p>
-              <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
+              <h2 className="font-display text-2xl font-semibold text-[var(--loja-ink)] sm:text-3xl">
                 Pedido #{cardResult.orderId}
               </h2>
             </div>
             <button
               onClick={onClose}
-              className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white"
+              className="grid h-10 w-10 place-items-center rounded-full border border-[var(--loja-line)] bg-white"
               aria-label="Fechar"
             >
               <Icon name="close" />
@@ -2591,11 +2917,12 @@ Aguardo a confirmação da disponibilidade${
 
             {approved ? (
               <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-6 text-center sm:rounded-2xl">
-                <p className="text-3xl">✅</p>
-                <h3 className="mt-2 font-display text-2xl font-semibold text-[#3F3530]">
+                <ConfeteSucesso />
+                <p className="pop text-4xl">✅</p>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-[var(--loja-ink)]">
                   Pagamento confirmado!
                 </h3>
-                <p className="mt-1 text-sm text-[#6E5D55]">
+                <p className="mt-1 text-sm text-[var(--loja-muted)]">
                   {cardResult.message}
                 </p>
                 {whatsappNumber && (
@@ -2626,7 +2953,7 @@ Aguardo a confirmação da disponibilidade${
                     ? "Confirmando com o banco…"
                     : "Pagamento não aprovado"}
                 </h3>
-                <p className="mt-1 text-xs leading-snug text-[#6E5D55]">
+                <p className="mt-1 text-xs leading-snug text-[var(--loja-muted)]">
                   {cardResult.message}
                 </p>
                 {!pending && (
@@ -2653,7 +2980,7 @@ Aguardo a confirmação da disponibilidade${
             <button
               type="button"
               onClick={onClose}
-              className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+              className="w-full rounded-full border border-[var(--loja-line)] bg-white px-3 py-3 text-xs font-bold text-[var(--loja-muted)] sm:text-sm"
             >
               Fechar
             </button>
@@ -2677,21 +3004,21 @@ Aguardo a confirmação da disponibilidade${
       : null;
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--loja-ink)]/50 p-4 backdrop-blur-[3px]">
         <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[var(--loja-bg)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
-          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
+          <div className="flex items-center justify-between border-b border-[var(--loja-line)] px-4 py-3 sm:px-7 sm:py-5">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">
                 Pagamento via Pix
               </p>
-              <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
+              <h2 className="font-display text-2xl font-semibold text-[var(--loja-ink)] sm:text-3xl">
                 Pedido #{pixPayment.orderId}
               </h2>
             </div>
 
             <button
               onClick={onClose}
-              className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white"
+              className="grid h-10 w-10 place-items-center rounded-full border border-[var(--loja-line)] bg-white"
               aria-label="Fechar"
             >
               <Icon name="close" />
@@ -2710,24 +3037,24 @@ Aguardo a confirmação da disponibilidade${
             </div>
 
             {pixPayment.status === "loading" && (
-              <div className="rounded-lg border border-[#E6DAD0] bg-white p-6 text-center sm:rounded-2xl">
-                <p className="text-sm font-extrabold text-[#443A35]">
+              <div className="rounded-lg border border-[var(--loja-line)] bg-white p-6 text-center sm:rounded-2xl">
+                <p className="text-sm font-extrabold text-[var(--loja-ink)]">
                   Gerando seu Pix…
                 </p>
-                <p className="mt-1 text-xs text-[#817168]">
+                <p className="mt-1 text-xs text-[var(--loja-muted)]">
                   Só um instante, não feche esta tela.
                 </p>
               </div>
             )}
 
             {pixPayment.status === "waiting" && (
-              <div className="rounded-lg border border-[#E6DAD0] bg-white p-2 sm:rounded-2xl sm:p-3">
-                <h3 className="text-[13px] font-extrabold text-[#443A35] sm:text-sm">
+              <div className="rounded-lg border border-[var(--loja-line)] bg-white p-2 sm:rounded-2xl sm:p-3">
+                <h3 className="text-[13px] font-extrabold text-[var(--loja-ink)] sm:text-sm">
                   Pague com Pix
                 </h3>
 
                 <div className="mt-2 text-center">
-                  <p className="text-[11px] leading-snug text-[#817168] sm:text-xs">
+                  <p className="text-[11px] leading-snug text-[var(--loja-muted)] sm:text-xs">
                     Escaneie o QR Code pelo aplicativo do seu banco ou
                     copie o Pix abaixo. Assim que o pagamento cair, esta
                     tela confirma sozinha — sem comprovante.
@@ -2740,7 +3067,7 @@ Aguardo a confirmação da disponibilidade${
                   )}
 
                   {dynamicQrUrl && (
-                    <div className="mx-auto mt-2 flex w-fit max-w-full rounded-lg border border-[#E6DAD0] bg-white p-1 shadow-sm sm:mt-3 sm:rounded-2xl sm:p-2">
+                    <div className="mx-auto mt-2 flex w-fit max-w-full rounded-lg border border-[var(--loja-line)] bg-white p-1 shadow-sm sm:mt-3 sm:rounded-2xl sm:p-2">
                       <img
                         src={dynamicQrUrl}
                         alt="QR Code Pix"
@@ -2781,11 +3108,12 @@ Aguardo a confirmação da disponibilidade${
 
             {pixPayment.status === "confirmed" && (
               <div className="rounded-lg border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-6 text-center sm:rounded-2xl">
-                <p className="text-3xl">✅</p>
-                <h3 className="mt-2 font-display text-2xl font-semibold text-[#3F3530]">
+                <ConfeteSucesso />
+                <p className="pop text-4xl">✅</p>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-[var(--loja-ink)]">
                   Pagamento confirmado!
                 </h3>
-                <p className="mt-1 text-sm text-[#6E5D55]">
+                <p className="mt-1 text-sm text-[var(--loja-muted)]">
                   Recebemos seu Pix de {money(pixPayment.total)}. Seu
                   pedido #{pixPayment.orderId} já está com a loja.
                 </p>
@@ -2831,7 +3159,7 @@ Aguardo a confirmação da disponibilidade${
                 <button
                   type="button"
                   onClick={useManualPixReserve}
-                  className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+                  className="w-full rounded-full border border-[var(--loja-line)] bg-white px-3 py-3 text-xs font-bold text-[var(--loja-muted)] sm:text-sm"
                 >
                   Não consegui pagar
                 </button>
@@ -2848,7 +3176,7 @@ Aguardo a confirmação da disponibilidade${
                 <button
                   type="button"
                   onClick={cancelPendingPix}
-                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+                className="w-full rounded-full border border-[var(--loja-line)] bg-white px-3 py-3 text-xs font-bold text-[var(--loja-muted)] sm:text-sm"
               >
                   Cancelar Pix e voltar
                 </button>
@@ -2856,7 +3184,7 @@ Aguardo a confirmação da disponibilidade${
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+                className="w-full rounded-full border border-[var(--loja-line)] bg-white px-3 py-3 text-xs font-bold text-[var(--loja-muted)] sm:text-sm"
               >
                 Fechar
               </button>
@@ -2873,21 +3201,21 @@ Aguardo a confirmação da disponibilidade${
     )}`;
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#332824]/50 p-4 backdrop-blur-[3px]">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--loja-ink)]/50 p-4 backdrop-blur-[3px]">
         <div className="max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-[20px] bg-[var(--loja-bg)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[30px]">
-          <div className="flex items-center justify-between border-b border-[#E9DDD1] px-4 py-3 sm:px-7 sm:py-5">
+          <div className="flex items-center justify-between border-b border-[var(--loja-line)] px-4 py-3 sm:px-7 sm:py-5">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">
                 Pagamento via Pix
               </p>
-              <h2 className="font-display text-2xl font-semibold text-[#3F3530] sm:text-3xl">
+              <h2 className="font-display text-2xl font-semibold text-[var(--loja-ink)] sm:text-3xl">
                 Pedido #{pixPayment.orderId}
               </h2>
             </div>
 
             <button
               onClick={onClose}
-              className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white"
+              className="grid h-10 w-10 place-items-center rounded-full border border-[var(--loja-line)] bg-white"
               aria-label="Fechar"
             >
               <Icon name="close" />
@@ -2933,25 +3261,25 @@ Aguardo a confirmação da disponibilidade${
               </label>
 
               {receiptFile && (
-                <p className="mt-1.5 break-words rounded-lg bg-white p-1.5 text-xs font-semibold text-[#6E5D55]">
+                <p className="mt-1.5 break-words rounded-lg bg-white p-1.5 text-xs font-semibold text-[var(--loja-muted)]">
                   Selecionado: {receiptFile.name}
                 </p>
               )}
               <p className="mt-1.5 text-[11px] text-[#6E625C]">JPG, PNG, WEBP ou PDF · Máximo 10 MB</p>
             </div>
 
-            <div className="rounded-lg border border-[#E6DAD0] bg-white p-2 sm:rounded-2xl sm:p-3">
-              <h3 className="text-[13px] font-extrabold text-[#443A35] sm:text-sm">
+            <div className="rounded-lg border border-[var(--loja-line)] bg-white p-2 sm:rounded-2xl sm:p-3">
+              <h3 className="text-[13px] font-extrabold text-[var(--loja-ink)] sm:text-sm">
                 Pague com Pix
               </h3>
 
               <div className="mt-2 text-center">
-                <p className="text-[11px] leading-snug text-[#817168] sm:text-xs">
+                <p className="text-[11px] leading-snug text-[var(--loja-muted)] sm:text-xs">
                   Escaneie o QR Code pelo aplicativo do seu banco ou copie o Pix abaixo.
                   O valor é {money(pixPayment.total)}.
                 </p>
 
-                <div className="mx-auto mt-2 flex w-fit max-w-full rounded-lg border border-[#E6DAD0] bg-white p-1 shadow-sm sm:mt-3 sm:rounded-2xl sm:p-2">
+                <div className="mx-auto mt-2 flex w-fit max-w-full rounded-lg border border-[var(--loja-line)] bg-white p-1 shadow-sm sm:mt-3 sm:rounded-2xl sm:p-2">
                   <img
                     src={qrUrl}
                     alt="QR Code Pix"
@@ -2996,14 +3324,14 @@ Aguardo a confirmação da disponibilidade${
               <button
                 type="button"
                 onClick={cancelPendingPix}
-                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+                className="w-full rounded-full border border-[var(--loja-line)] bg-white px-3 py-3 text-xs font-bold text-[var(--loja-muted)] sm:text-sm"
               >
                 Cancelar Pix e voltar
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full rounded-full border border-[#E5D8CB] bg-white px-3 py-3 text-xs font-bold text-[#6E5D55] sm:text-sm"
+                className="w-full rounded-full border border-[var(--loja-line)] bg-white px-3 py-3 text-xs font-bold text-[var(--loja-muted)] sm:text-sm"
               >
                 Fechar
               </button>
@@ -3016,26 +3344,26 @@ Aguardo a confirmação da disponibilidade${
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#332824]/45 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[var(--loja-ink)]/45 backdrop-blur-[2px]"
       onMouseDown={(event) =>
         event.target === event.currentTarget && onClose()
       }
     >
-      <aside className="flex h-full w-full max-w-[470px] flex-col bg-[var(--loja-bg)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#E9DDD1] px-5 py-5 sm:px-7">
+      <aside className="desliza flex h-full w-full max-w-[470px] flex-col bg-[var(--loja-bg)] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[var(--loja-line)] px-5 py-5 sm:px-7">
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-primary)]">
               {storeName}
             </p>
 
-            <h2 className="font-display text-3xl font-semibold text-[#3F3530]">
+            <h2 className="font-display text-3xl font-semibold text-[var(--loja-ink)]">
               Meu pedido
             </h2>
           </div>
 
           <button
             onClick={onClose}
-            className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
+            className="grid h-10 w-10 place-items-center rounded-full border border-[var(--loja-line)] bg-white transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
             aria-label="Fechar pedido"
           >
             <Icon name="close" />
@@ -3054,7 +3382,7 @@ Aguardo a confirmação da disponibilidade${
                   Sua sacola está vazia
                 </h3>
 
-                <p className="mt-1 text-sm text-[#817168]">
+                <p className="mt-1 text-sm text-[var(--loja-muted)]">
                   Escolha uma doçura para começar.
                 </p>
               </div>
@@ -3088,7 +3416,7 @@ Aguardo a confirmação da disponibilidade${
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-bold text-[#443A35]">
+                          <h3 className="font-bold text-[var(--loja-ink)]">
                             {item.product.name}
                           </h3>
 
@@ -3108,13 +3436,13 @@ Aguardo a confirmação da disponibilidade${
                         )}
 
                         {item.flavor && (
-                          <p className="mt-0.5 text-xs text-[#817168]">
+                          <p className="mt-0.5 text-xs text-[var(--loja-muted)]">
                             Sabor: {item.flavor.name}
                           </p>
                         )}
 
                         {!!item.addOns.length && (
-                          <p className="truncate text-xs text-[#817168]">
+                          <p className="truncate text-xs text-[var(--loja-muted)]">
                             +{" "}
                             {item.addOns
                               .map((item) => item.name)
@@ -3123,7 +3451,7 @@ Aguardo a confirmação da disponibilidade${
                         )}
 
                         <div className="mt-2 flex items-center justify-between">
-                          <div className="flex items-center rounded-full border border-[#E6DAD0]">
+                          <div className="flex items-center rounded-full border border-[var(--loja-line)]">
                             <button
                               onClick={() =>
                                 item.quantity === 1
@@ -3172,7 +3500,7 @@ Aguardo a confirmação da disponibilidade${
               </div>
 
               <section className="mt-7">
-                <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+                <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
                   Como você deseja receber?
                 </h3>
 
@@ -3183,14 +3511,14 @@ Aguardo a confirmação da disponibilidade${
                     className={`rounded-2xl border p-4 text-left transition ${
                       method === "delivery"
                         ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] shadow-sm"
-                        : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
+                        : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                     }`}
                   >
                     <span className="block text-sm font-extrabold">
                       🚚 Entrega
                     </span>
 
-                    <span className="mt-1 block text-xs text-[#817168]">
+                    <span className="mt-1 block text-xs text-[var(--loja-muted)]">
                       Escolha seu bairro
                     </span>
                   </button>
@@ -3201,14 +3529,14 @@ Aguardo a confirmação da disponibilidade${
                     className={`rounded-2xl border p-4 text-left transition ${
                       method === "pickup"
                         ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] shadow-sm"
-                        : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
+                        : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                     }`}
                   >
                     <span className="block text-sm font-extrabold">
                       🏪 Retirada
                     </span>
 
-                    <span className="mt-1 block text-xs text-[#817168]">
+                    <span className="mt-1 block text-xs text-[var(--loja-muted)]">
                       Sem taxa
                     </span>
                   </button>
@@ -3216,11 +3544,11 @@ Aguardo a confirmação da disponibilidade${
               </section>
 
               <section className="mt-7">
-                <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+                <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
                   Forma de pagamento
                 </h3>
 
-                <p className="mt-1 text-xs text-[#817168]">
+                <p className="mt-1 text-xs text-[var(--loja-muted)]">
                   Escolha como deseja pagar seu pedido.
                 </p>
 
@@ -3252,14 +3580,14 @@ Aguardo a confirmação da disponibilidade${
                       className={`rounded-2xl border p-4 text-left transition ${
                         paymentMethod === value
                           ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] shadow-sm"
-                          : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
+                          : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                       }`}
                     >
                       <span className="block text-sm font-extrabold">
                         {title}
                       </span>
 
-                      <span className="mt-1 block text-xs text-[#817168]">
+                      <span className="mt-1 block text-xs text-[var(--loja-muted)]">
                         {description}
                       </span>
                     </button>
@@ -3268,17 +3596,17 @@ Aguardo a confirmação da disponibilidade${
               </section>
 
               {cardCheckoutActive && (
-                <section className="mt-5 rounded-[20px] border border-[#E6DAD0] bg-white p-4">
-                  <h3 className="text-sm font-extrabold text-[#443A35]">
+                <section className="mt-5 rounded-[20px] border border-[var(--loja-line)] bg-white p-4">
+                  <h3 className="text-sm font-extrabold text-[var(--loja-ink)]">
                     💳 Dados do cartão
                   </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#817168]">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--loja-muted)]">
                     Pagamento seguro dentro da tela, direto na conta da
                     loja. O número do cartão não passa pelo nosso sistema.
                   </p>
 
                   <label className="mt-3 block">
-                    <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                    <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                       Seu nome
                     </span>
                     <input
@@ -3294,7 +3622,7 @@ Aguardo a confirmação da disponibilidade${
                   </label>
 
                   <label className="mt-3 block">
-                    <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                    <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                       Seu WhatsApp com DDD
                     </span>
                     <input
@@ -3324,13 +3652,13 @@ Aguardo a confirmação da disponibilidade${
                       </button>
                     </div>
                   ) : !cardPublicKey ? (
-                    <p className="mt-3 text-xs font-bold text-[#817168]">
+                    <p className="mt-3 text-xs font-bold text-[var(--loja-muted)]">
                       Abrindo pagamento seguro…
                     </p>
                   ) : (
                     <form id="form-checkout" className="mt-3 grid grid-cols-2 gap-3">
                       <label className="col-span-2 block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                           Número do cartão
                         </span>
                         <div
@@ -3340,7 +3668,7 @@ Aguardo a confirmação da disponibilidade${
                       </label>
 
                       <label className="block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                           Validade
                         </span>
                         <div
@@ -3350,7 +3678,7 @@ Aguardo a confirmação da disponibilidade${
                       </label>
 
                       <label className="block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                           CVV
                         </span>
                         <div
@@ -3360,7 +3688,7 @@ Aguardo a confirmação da disponibilidade${
                       </label>
 
                       <label className="col-span-2 block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                           Nome impresso no cartão
                         </span>
                         <input
@@ -3371,7 +3699,7 @@ Aguardo a confirmação da disponibilidade${
                       </label>
 
                       <label className="block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                           Documento
                         </span>
                         <select
@@ -3381,7 +3709,7 @@ Aguardo a confirmação da disponibilidade${
                       </label>
 
                       <label className="block">
-                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#817168]">
+                        <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-muted)]">
                           CPF do titular
                         </span>
                         <input
@@ -3422,7 +3750,7 @@ Aguardo a confirmação da disponibilidade${
 
               {(!cardCheckoutActive || method === "delivery") && (
               <section className="mt-7">
-                <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+                <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
                   {method === "delivery"
                     ? "Dados da entrega"
                     : "Dados para retirada"}
@@ -3533,7 +3861,7 @@ Aguardo a confirmação da disponibilidade${
                 {method === "delivery" && fields.district && (
                   <div className="mt-3 rounded-2xl border border-[color-mix(in_srgb,var(--loja-secondary)_30%,white)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-4">
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-sm font-semibold text-[#3F3530]">
+                      <span className="text-sm font-semibold text-[var(--loja-ink)]">
                         🚚 Entrega para {fields.district}
                       </span>
 
@@ -3560,16 +3888,16 @@ Aguardo a confirmação da disponibilidade${
               )}
 
               {scheduleOptions.length > 0 && (
-                <section className="mt-5 rounded-[20px] border border-[#E6DAD0] bg-white p-4">
-                  <h3 className="text-sm font-extrabold text-[#443A35]">🗓️ Quando você quer?</h3>
+                <section className="mt-5 rounded-[20px] border border-[var(--loja-line)] bg-white p-4">
+                  <h3 className="text-sm font-extrabold text-[var(--loja-ink)]">🗓️ Quando você quer?</h3>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button type="button" onClick={() => setScheduledFor("")}
-                      className={`rounded-full px-4 py-2 text-xs font-extrabold ${!scheduledFor ? "bg-[var(--loja-secondary)] text-white" : "bg-[#F3EAE2] text-[#443A35]"}`}>
+                      className={`rounded-full px-4 py-2 text-xs font-extrabold ${!scheduledFor ? "bg-[var(--loja-secondary)] text-white" : "bg-[var(--loja-soft)] text-[var(--loja-ink)]"}`}>
                       O quanto antes
                     </button>
                     {scheduleOptions.map((o) => (
                       <button key={o.value} type="button" onClick={() => setScheduledFor(o.value)}
-                        className={`rounded-full px-4 py-2 text-xs font-extrabold ${scheduledFor === o.value ? "bg-[var(--loja-secondary)] text-white" : "bg-[#F3EAE2] text-[#443A35]"}`}>
+                        className={`rounded-full px-4 py-2 text-xs font-extrabold ${scheduledFor === o.value ? "bg-[var(--loja-secondary)] text-white" : "bg-[var(--loja-soft)] text-[var(--loja-ink)]"}`}>
                         {o.label}
                       </button>
                     ))}
@@ -3657,7 +3985,7 @@ Aguardo a confirmação da disponibilidade${
         </div>
 
         {!!items.length && (
-          <div className="border-t border-[#E9DDD1] bg-white p-5 sm:px-7">
+          <div className="border-t border-[var(--loja-line)] bg-white p-5 sm:px-7">
             {cardCheckoutActive ? (
               <button
                 type="submit"
@@ -3982,26 +4310,26 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#332824]/55 backdrop-blur-[3px] sm:items-center sm:p-6"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-[var(--loja-ink)]/55 backdrop-blur-[3px] sm:items-center sm:p-6"
       onMouseDown={(event) =>
         event.target === event.currentTarget && onClose()
       }
     >
       <div className="max-h-[94vh] w-full overflow-y-auto rounded-t-[30px] bg-[var(--loja-bg)] shadow-2xl sm:max-w-2xl sm:rounded-[30px]">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#E9DDD1] bg-[color-mix(in_srgb,var(--loja-bg)_95%,transparent)] px-5 py-5 backdrop-blur-xl sm:px-7">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--loja-line)] bg-[color-mix(in_srgb,var(--loja-bg)_95%,transparent)] px-5 py-5 backdrop-blur-xl sm:px-7">
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-primary)]">
               Maré de Doçuras
             </p>
 
-            <h2 className="font-display text-3xl font-semibold text-[#3F3530]">
+            <h2 className="font-display text-3xl font-semibold text-[var(--loja-ink)]">
               Monte seu bolo 🎂
             </h2>
           </div>
 
           <button
             onClick={onClose}
-            className="grid h-10 w-10 place-items-center rounded-full border border-[#E5D8CB] bg-white transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
+            className="grid h-10 w-10 place-items-center rounded-full border border-[var(--loja-line)] bg-white transition hover:bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)]"
             aria-label="Fechar configurador"
           >
             <Icon name="close" />
@@ -4022,7 +4350,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </div>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               1. Escolha o tamanho
             </h3>
 
@@ -4035,16 +4363,16 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   className={`rounded-2xl border p-4 text-left transition ${
                     size?.name === item.name
                       ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] shadow-sm"
-                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
+                      : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <strong className="block text-sm text-[#443A35]">
+                      <strong className="block text-sm text-[var(--loja-ink)]">
                         {item.name}
                       </strong>
 
-                      <span className="mt-1 block text-xs text-[#817168]">
+                      <span className="mt-1 block text-xs text-[var(--loja-muted)]">
                         {item.servings}
                       </span>
                     </div>
@@ -4059,7 +4387,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               2. Escolha a massa
             </h3>
 
@@ -4072,7 +4400,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   className={`rounded-2xl border p-4 text-left text-sm font-bold transition ${
                     flavor === item
                       ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
-                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
+                      : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                   }`}
                 >
                   {item}
@@ -4082,7 +4410,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               3. Escolha o recheio
             </h3>
 
@@ -4095,7 +4423,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   className={`rounded-2xl border p-4 text-left text-sm font-bold transition ${
                     filling === item
                       ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] text-[color-mix(in_srgb,var(--loja-secondary)_88%,black)]"
-                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
+                      : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-secondary)_45%,white)]"
                   }`}
                 >
                   {item}
@@ -4105,7 +4433,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               4. Quer algum adicional?
             </h3>
 
@@ -4116,7 +4444,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 transition ${
                     addOns.includes(item)
                       ? "border-[var(--loja-secondary)] bg-[color-mix(in_srgb,var(--loja-secondary)_8%,white)]"
-                      : "border-[#E6DAD0] bg-white"
+                      : "border-[var(--loja-line)] bg-white"
                   }`}
                 >
                   <input
@@ -4126,7 +4454,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                     className="h-5 w-5 accent-[var(--loja-secondary)]"
                   />
 
-                  <span className="text-sm font-semibold text-[#443A35]">
+                  <span className="text-sm font-semibold text-[var(--loja-ink)]">
                     {item}
                   </span>
                 </label>
@@ -4135,7 +4463,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               5. Como você quer decorar?
             </h3>
 
@@ -4148,7 +4476,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                   className={`rounded-2xl border p-4 text-left text-sm font-bold transition ${
                     decoration === item
                       ? "border-[var(--loja-primary)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)]"
-                      : "border-[#E6DAD0] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
+                      : "border-[var(--loja-line)] bg-white hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]"
                   }`}
                 >
                   {item}
@@ -4167,7 +4495,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               6. Quando você precisa do bolo?
             </h3>
 
@@ -4181,13 +4509,13 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
               }
             />
 
-            <p className="mt-2 text-xs leading-relaxed text-[#817168]">
+            <p className="mt-2 text-xs leading-relaxed text-[var(--loja-muted)]">
               A data será analisada pela equipe antes da confirmação.
             </p>
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               7. Seus dados
             </h3>
 
@@ -4214,11 +4542,11 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               8. Foto de referência
             </h3>
 
-            <p className="mt-1 text-xs leading-relaxed text-[#817168]">
+            <p className="mt-1 text-xs leading-relaxed text-[var(--loja-muted)]">
               Se tiver uma inspiração, você pode enviar uma foto.
               É opcional.
             </p>
@@ -4226,11 +4554,11 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
             <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-[22px] border-2 border-dashed border-[#E2D4C9] bg-white p-6 text-center transition hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)]">
               <span className="text-3xl">🖼️</span>
 
-              <span className="mt-2 text-sm font-extrabold text-[#443A35]">
+              <span className="mt-2 text-sm font-extrabold text-[var(--loja-ink)]">
                 Escolher imagem
               </span>
 
-              <span className="mt-1 text-xs text-[#817168]">
+              <span className="mt-1 text-xs text-[var(--loja-muted)]">
                 JPG, PNG ou WEBP · até 15 MB
               </span>
 
@@ -4243,7 +4571,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
             </label>
 
             {referencePreview && (
-              <div className="relative mt-4 overflow-hidden rounded-[22px] border border-[#E6DAD0] bg-white">
+              <div className="relative mt-4 overflow-hidden rounded-[22px] border border-[var(--loja-line)] bg-white">
                 <img
                   src={referencePreview}
                   alt="Prévia da referência"
@@ -4256,7 +4584,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
                     setReferenceImage(null);
                     setReferencePreview("");
                   }}
-                  className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-white text-[#443A35] shadow-md"
+                  className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-white text-[var(--loja-ink)] shadow-md"
                 >
                   <Icon name="close" size={17} />
                 </button>
@@ -4265,7 +4593,7 @@ Aguardo o orçamento e a confirmação da disponibilidade da data. ❤️`;
           </section>
 
           <section>
-            <h3 className="font-display text-2xl font-semibold text-[#3F3530]">
+            <h3 className="font-display text-2xl font-semibold text-[var(--loja-ink)]">
               9. Alguma observação?
             </h3>
 
@@ -4360,8 +4688,8 @@ function LojaNaoEncontrada({ slug }: { slug: string }) {
     document.title = "Loja não encontrada";
   }, []);
   return (
-    <div className="grid min-h-dvh place-items-center bg-[#fffaf5] px-4 text-[#3f3530]">
-      <main className="w-full max-w-md rounded-[28px] border border-[#eadfd5] bg-white p-7 text-center shadow-[0_18px_45px_rgba(82,58,46,.10)] sm:p-9">
+    <div className="grid min-h-dvh place-items-center bg-[var(--loja-soft)] px-4 text-[var(--loja-ink)]">
+      <main className="w-full max-w-md rounded-[28px] border border-[var(--loja-line)] bg-white p-7 text-center shadow-[0_18px_45px_rgba(82,58,46,.10)] sm:p-9">
         <span
           aria-hidden="true"
           className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#fff1e6] text-3xl"
@@ -4371,9 +4699,9 @@ function LojaNaoEncontrada({ slug }: { slug: string }) {
         <h1 className="mt-5 font-display text-3xl font-semibold">
           Loja não encontrada
         </h1>
-        <p className="mt-3 text-sm leading-relaxed text-[#75655d]">
+        <p className="mt-3 text-sm leading-relaxed text-[var(--loja-muted)]">
           Não encontramos nenhuma loja no endereço{" "}
-          <strong className="break-all text-[#3f3530]">/{slug}</strong>.
+          <strong className="break-all text-[var(--loja-ink)]">/{slug}</strong>.
           Confira o link que você recebeu e tente de novo.
         </p>
       </main>
@@ -4388,8 +4716,8 @@ function LojaErro() {
     document.title = "Cardápio indisponível";
   }, []);
   return (
-    <div className="grid min-h-dvh place-items-center bg-[#fffaf5] px-4 text-[#3f3530]">
-      <main className="w-full max-w-md rounded-[28px] border border-[#eadfd5] bg-white p-7 text-center shadow-[0_18px_45px_rgba(82,58,46,.10)] sm:p-9">
+    <div className="grid min-h-dvh place-items-center bg-[var(--loja-soft)] px-4 text-[var(--loja-ink)]">
+      <main className="w-full max-w-md rounded-[28px] border border-[var(--loja-line)] bg-white p-7 text-center shadow-[0_18px_45px_rgba(82,58,46,.10)] sm:p-9">
         <span
           aria-hidden="true"
           className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#fff1e6] text-3xl"
@@ -4399,7 +4727,7 @@ function LojaErro() {
         <h1 className="mt-5 font-display text-3xl font-semibold">
           Não consegui carregar esta loja
         </h1>
-        <p className="mt-3 text-sm leading-relaxed text-[#75655d]">
+        <p className="mt-3 text-sm leading-relaxed text-[var(--loja-muted)]">
           Algo falhou na conexão com o cardápio. Confira sua internet e
           tente de novo em instantes.
         </p>
@@ -4431,6 +4759,8 @@ export default function App() {
   const temBoloPersonalizado = slugTemBoloPersonalizado(storeSlug);
 
   const [category, setCategory] = useState("Todos");
+  const [busca, setBusca] = useState("");
+  const [legalAberto, setLegalAberto] = useState<"privacidade" | "cookies" | "termos" | null>(null);
 
   const [selectedProduct, setSelectedProduct] =
     useState<Product | null>(null);
@@ -4440,6 +4770,9 @@ export default function App() {
   );
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [toast, setToast] = useState<{ id: number; texto: string } | null>(null);
+  const [sacolaPulso, setSacolaPulso] = useState(0);
+  const [mostrarTopo, setMostrarTopo] = useState(false);
   const [cakeCustomizerOpen, setCakeCustomizerOpen] =
   useState(false);
 
@@ -4705,17 +5038,45 @@ export default function App() {
     }
   }, [categories, category]);
 
-  const visibleProducts = useMemo(
-    () =>
+  const visibleProducts = useMemo(() => {
+    const base =
       category === "Todos"
         ? products
         : category === "Mais pedidos"
         ? products.filter((product) => product.featured)
         : products.filter(
             (product) => product.category === category
-          ),
-    [category, products]
-  );
+          );
+    const termo = semAcento(busca.trim());
+    if (!termo) return base;
+    return base.filter((product) =>
+      semAcento(`${product.name} ${product.description} ${product.category}`).includes(termo)
+    );
+  }, [category, products, busca]);
+
+  // Fotos principais do hero: produtos reais cadastrados (mais pedido,
+  // promoção e novo primeiro). Sem foto cadastrada, tile suave — nunca
+  // imagem quebrada.
+  const heroFotos = useMemo(() => {
+    const comFoto = products.filter((p) => p.image && p.image !== PRODUTO_SEM_FOTO);
+    const peso = (p: Product) =>
+      (p.featured ? 0 : 1) +
+      (p.promo_active ? 0 : 2) +
+      (p.is_new ? 0 : 4) +
+      (/bebida|refrigerante|suco|agua|água/i.test(p.category) ? 8 : 0);
+    return [...comFoto].sort((a, b) => peso(a) - peso(b)).slice(0, 8);
+  }, [products]);
+  const promoBanner = useMemo(() => {
+    const promos = products.filter(
+      (p) => !p.soldOut && p.promo_active && p.promo_price && p.price > p.promo_price
+    );
+    if (!promos.length) return null;
+    const melhor = [...promos].sort(
+      (a, b) => 1 - (b.promo_price as number) / b.price - (1 - (a.promo_price as number) / a.price)
+    )[0];
+    return { product: melhor };
+  }, [products]);
+  const mostrarVitrine = category === "Todos" && !busca.trim() && productsLoaded;
 
   const itemCount = cart.reduce(
     (sum, item) => sum + item.quantity,
@@ -4734,6 +5095,32 @@ export default function App() {
         item.quantity,
     0
   );
+
+  // Entrada suave dos cards ao entrar na tela (Magic UI Blur Fade):
+  // observa só o que ainda não apareceu; sem movimento, tudo visível.
+  useEffect(() => {
+    const els = Array.from(document.querySelectorAll<HTMLElement>(".reveal:not(.reveal-visivel)"));
+    if (!els.length) return;
+    if (semMovimento() || !("IntersectionObserver" in window)) {
+      els.forEach((el) => el.classList.add("reveal-visivel"));
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("reveal-visivel"); io.unobserve(e.target); }
+      }),
+      { threshold: 0.06, rootMargin: "0px 0px -32px 0px" }
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [visibleProducts, productsLoaded]);
+
+  useEffect(() => {
+    const aoRolar = () => setMostrarTopo(window.scrollY > 720);
+    aoRolar();
+    window.addEventListener("scroll", aoRolar, { passive: true });
+    return () => window.removeEventListener("scroll", aoRolar);
+  }, []);
 
   useEffect(() => {
     document.body.style.overflow =
@@ -4781,8 +5168,20 @@ export default function App() {
           ];
     });
 
+    voarParaSacola(item.product.image);
+    setSacolaPulso((n) => n + 1);
+    setToast({
+      id: Date.now(),
+      texto: `${item.quantity > 1 ? `${item.quantity}× ` : ""}${item.product.name} no pedido`,
+    });
     setSelectedProduct(null);
   };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   // Identidade pública: nome/logo/WhatsApp do banco; sem dado, o visual
   // atual só pra Maré — outra loja usa o nome do endereço até carregar.
@@ -4800,7 +5199,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--loja-bg)] text-[#493E38]">
+    <div className="loja-fundo min-h-screen text-[var(--loja-ink)]">
       <Header
         onCart={() => setCartOpen(true)}
         storeOpen={storeOpen}
@@ -4809,6 +5208,7 @@ export default function App() {
         storeLogo={storeLogo}
         whatsappNumber={storeWhatsapp}
         isMare={isMare}
+        itemCount={itemCount}
       />
 
       <main>
@@ -4825,32 +5225,36 @@ export default function App() {
         {/* =========================================================
             TOPO 3 — HERO EDITORIAL COM COLAGEM DE FOTOS (Maré)
            ========================================================= */}
-        <section className="relative overflow-hidden border-b border-[#E9DDD1] bg-[var(--loja-bg)]">
-          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_16%,transparent)] blur-3xl" />
+        <section className="relative overflow-hidden border-b border-[var(--loja-line)]">
+          <FormasFlutuando />
+          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_34%,transparent)] blur-3xl" />
 
-          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_16%,transparent)] blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_30%,transparent)] blur-3xl" />
 
-          <div className="relative mx-auto grid max-w-7xl items-center gap-8 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-14">
+          <div className="relative mx-auto grid max-w-7xl items-center gap-5 px-4 py-5 sm:gap-8 sm:px-6 sm:py-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-14">
             <div className="relative z-10 max-w-xl">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[.13em] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)] shadow-sm">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--loja-primary)]" />
-                Feito com amor, coragem e dedicação
+              <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] px-3 py-1.5 text-[10px] font-extrabold uppercase leading-tight tracking-[.07em] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)] shadow-sm sm:px-3.5 sm:py-2 sm:text-[11px] sm:tracking-[.13em]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--loja-primary)]" />
+                <span className="min-w-0">Feito com amor, coragem e dedicação</span>
               </span>
 
-              <h1 className="mt-5 font-display text-5xl font-semibold leading-[0.92] tracking-[-0.035em] text-[#3F3530] sm:text-6xl lg:text-[76px]">
+              <h1 className="hero-entra mt-3 font-display text-[40px] font-bold leading-[0.98] tracking-[-0.035em] text-[var(--loja-ink)] sm:mt-5 sm:text-6xl lg:text-[76px]">
                 Nosso
-                <span className="block text-[var(--loja-primary)]">
+                <span className="hero-sublinhado block text-[var(--loja-primary)]">
                   Cardápio
+                </span>
+                <span className="mt-1 block text-[0.52em] font-semibold text-[var(--loja-secondary)]">
+                  feito pra <PalavraGirando palavras={["celebrar", "adoçar o dia", "presentear", "se apaixonar"]} />
                 </span>
               </h1>
 
-              <p className="mt-5 max-w-md text-base leading-relaxed text-[#75655D] sm:text-lg">
+              <p className="hero-entra hero-entra-2 mt-3 max-w-md text-[15px] leading-relaxed text-[var(--loja-muted)] sm:mt-5 sm:text-lg">
                 Escolha seus doces favoritos e transforme um momento
                 comum em uma lembrança especial.
                 <span className="ml-1 text-[var(--loja-primary)]">♥</span>
               </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-6">
                 <a
                   href="#produtos"
                   className="rounded-full bg-[var(--loja-primary)] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(232,94,105,.22)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]"
@@ -4858,15 +5262,16 @@ export default function App() {
                   Ver nossas doçuras
                 </a>
 
-                <span className="rounded-full border border-[#E4D7CC] bg-white/80 px-4 py-3 text-xs font-bold text-[#786860]">
+                <span className="rounded-full border border-[var(--loja-line)] bg-white/80 px-4 py-3 text-xs font-bold text-[var(--loja-muted)]">
                   Preparado com carinho
                 </span>
               </div>
 
-              <div className="mt-7 flex items-center gap-3">
+
+              <div className="mt-5 hidden items-center gap-3 sm:flex">
                 <div className="h-px w-10 bg-[var(--loja-primary)]" />
 
-                <span className="text-[11px] font-extrabold uppercase tracking-[.13em] text-[#9A8880]">
+                <span className="text-[11px] font-extrabold uppercase tracking-[.13em] text-[var(--loja-muted)]">
                   Maré de Doçuras
                 </span>
               </div>
@@ -4874,44 +5279,52 @@ export default function App() {
 
             <div className="relative mx-auto w-full max-w-[620px]">
               <div className="relative grid grid-cols-2 gap-3 sm:gap-4">
-                <div className="group relative aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[#eee5de] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1">
-                  <img
-                    src={boloFlamengo}
-                    alt="Bolo decorado do Flamengo"
-                    className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
+                <div className="group relative aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[var(--loja-soft)] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1">
+                  <FotoHeroCarrossel
+                    fotos={heroFotos.length > 3 ? [heroFotos[0], ...heroFotos.slice(3)] : heroFotos}
                   />
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-white/5" />
 
-                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
+                  <span className="absolute bottom-3 left-3 max-w-[calc(100%-1rem)] truncate whitespace-nowrap rounded-full bg-white/95 px-1.5 py-1.5 text-[7.5px] font-extrabold uppercase tracking-normal min-[381px]:px-2.5 min-[381px]:text-[9px] min-[381px]:tracking-[.06em] sm:px-3 sm:text-[11px] sm:tracking-[.1em] text-[var(--loja-ink)] shadow-sm">
                     Feito para celebrar
                   </span>
                 </div>
 
-                <div className="group relative aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[#eee5de] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1">
-                  <img
-                    src={boloAniversario}
-                    alt="Bolo de aniversário"
-                    className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
-                  />
+                <div className="group relative hidden aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[var(--loja-soft)] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1 sm:block">
+                  {heroFotos[1] ? (
+                    <img
+                      src={imagemLeve(heroFotos[1].image, 640)}
+                      onError={fotoFallback(heroFotos[1].image)}
+                      alt={heroFotos[1].name}
+                      className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
+                    />
+                  ) : (
+                    <span aria-hidden="true" className="grid h-full w-full place-items-center bg-[var(--loja-soft)] font-display text-5xl text-[var(--loja-primary)]">♥</span>
+                  )}
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-white/5" />
 
-                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
+                  <span className="absolute bottom-3 left-3 max-w-[calc(100%-1rem)] truncate whitespace-nowrap rounded-full bg-white/95 px-1.5 py-1.5 text-[7.5px] font-extrabold uppercase tracking-normal min-[381px]:px-2.5 min-[381px]:text-[9px] min-[381px]:tracking-[.06em] sm:px-3 sm:text-[11px] sm:tracking-[.1em] text-[var(--loja-ink)] shadow-sm">
                     Momentos especiais
                   </span>
                 </div>
 
-                <div className="group relative aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[#eee5de] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1">
-                  <img
-                    src={boloAzul}
-                    alt="Bolo azul decorado"
-                    className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
-                  />
+                <div className="group relative hidden aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[var(--loja-soft)] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1 sm:block">
+                  {heroFotos[2] ? (
+                    <img
+                      src={imagemLeve(heroFotos[2].image, 640)}
+                      onError={fotoFallback(heroFotos[2].image)}
+                      alt={heroFotos[2].name}
+                      className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
+                    />
+                  ) : (
+                    <span aria-hidden="true" className="grid h-full w-full place-items-center bg-[var(--loja-soft)] font-display text-5xl text-[var(--loja-primary)]">♥</span>
+                  )}
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-white/5" />
 
-                  <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[.1em] text-[#4B403A] shadow-sm">
+                  <span className="absolute bottom-3 left-3 max-w-[calc(100%-1rem)] truncate whitespace-nowrap rounded-full bg-white/95 px-1.5 py-1.5 text-[7.5px] font-extrabold uppercase tracking-normal min-[381px]:px-2.5 min-[381px]:text-[9px] min-[381px]:tracking-[.06em] sm:px-3 sm:text-[11px] sm:tracking-[.1em] text-[var(--loja-ink)] shadow-sm">
                     No seu jeitinho
                   </span>
                 </div>
@@ -4919,29 +5332,29 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCakeCustomizerOpen(true)}
-                  className="group relative flex aspect-square flex-col justify-between overflow-hidden rounded-[28px] border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-gradient-to-br from-[color-mix(in_srgb,var(--loja-primary)_8%,white)] via-[var(--loja-bg)] to-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-5 text-left shadow-[0_18px_45px_rgba(82,58,46,.12)] transition duration-500 hover:-translate-y-1 hover:shadow-[0_20px_48px_rgba(82,58,46,.18)] sm:p-7"
+                  className="group relative flex aspect-square flex-col justify-between overflow-hidden rounded-[28px] border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-gradient-to-br from-[color-mix(in_srgb,var(--loja-primary)_8%,white)] via-[var(--loja-bg)] to-[color-mix(in_srgb,var(--loja-secondary)_8%,white)] p-4 text-left shadow-[0_18px_45px_rgba(82,58,46,.12)] transition duration-500 hover:-translate-y-1 hover:shadow-[0_20px_48px_rgba(82,58,46,.18)] sm:p-7"
                 >
                   <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full border-[18px] border-[color-mix(in_srgb,var(--loja-primary)_10%,transparent)]" />
                   <div className="pointer-events-none absolute -bottom-12 -left-12 h-32 w-32 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_14%,transparent)] blur-2xl" />
 
                   <div className="relative">
-                    <span className="inline-flex max-w-full items-center rounded-full bg-[var(--loja-primary)] px-2.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-sm">
-                      🎂 Bolo personalizado
+                    <span className="inline-flex max-w-full items-center whitespace-nowrap rounded-full bg-[var(--loja-primary)] px-1.5 py-1.5 text-[8px] font-extrabold uppercase tracking-normal text-white shadow-sm min-[381px]:px-2 min-[381px]:text-[9px] sm:px-2.5 sm:text-[11px] sm:tracking-wide">
+                      <span className="max-[380px]:hidden">🎂 </span>Bolo personalizado
                     </span>
                   </div>
 
                   <div className="relative">
-                    <h2 className="font-display text-2xl font-semibold leading-[1.05] text-[#3F3530] sm:text-3xl">
+                    <h2 className="font-display text-[19px] font-bold leading-[1.08] text-[var(--loja-ink)] sm:text-3xl">
                       Monte seu bolo do seu jeito.
                     </h2>
 
-                    <p className="mt-3 text-xs leading-relaxed text-[#75655D] sm:text-sm">
+                    <p className="mt-3 hidden text-xs leading-relaxed text-[var(--loja-muted)] sm:block sm:text-sm">
                       Escolha tamanho, massa, recheio e decoração e conte para a gente como você imaginou.
                     </p>
                   </div>
 
-                  <span className="relative inline-flex w-fit items-center rounded-full bg-[var(--loja-primary)] px-4 py-2.5 text-[11px] font-extrabold text-white shadow-[0_8px_18px_rgba(232,94,105,.2)] transition group-hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]">
-                    🎨 Montar meu bolo →
+                  <span className="relative inline-flex w-full items-center justify-center whitespace-nowrap rounded-full bg-[var(--loja-primary)] px-1.5 py-2.5 text-[9px] font-extrabold text-white shadow-[0_8px_18px_rgba(232,94,105,.2)] transition group-hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)] min-[381px]:px-2 min-[381px]:text-[10px] sm:w-fit sm:px-4 sm:text-[11px]">
+                    <span className="max-[380px]:hidden">🎨 </span>Montar meu bolo<span className="max-[380px]:hidden"> →</span>
                   </span>
                 </button>
               </div>
@@ -4954,29 +5367,33 @@ export default function App() {
         </section>
         </>
         ) : (
-        <section className="relative overflow-hidden border-b border-[#E9DDD1] bg-[var(--loja-bg)]">
-          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_16%,transparent)] blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_16%,transparent)] blur-3xl" />
+        <section className="relative overflow-hidden border-b border-[var(--loja-line)]">
+          <FormasFlutuando />
+          <div className="pointer-events-none absolute -left-28 -top-28 h-80 w-80 rounded-full bg-[color-mix(in_srgb,var(--loja-primary)_34%,transparent)] blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_30%,transparent)] blur-3xl" />
 
-          <div className="relative mx-auto grid max-w-7xl items-center gap-8 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-14">
+          <div className="relative mx-auto grid max-w-7xl items-center gap-5 px-4 py-5 sm:gap-8 sm:px-6 sm:py-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-14">
             <div className="relative z-10 max-w-xl">
               <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--loja-primary)_32%,white)] bg-[color-mix(in_srgb,var(--loja-primary)_8%,white)] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[.13em] text-[color-mix(in_srgb,var(--loja-primary)_92%,black)] shadow-sm">
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--loja-primary)]" />
                 <span className="truncate">{storeName}</span>
               </span>
 
-              <h1 className="mt-5 font-display text-5xl font-semibold leading-[0.92] tracking-[-0.035em] text-[#3F3530] sm:text-6xl lg:text-[76px]">
+              <h1 className="hero-entra mt-3 font-display text-[40px] font-bold leading-[0.98] tracking-[-0.035em] text-[var(--loja-ink)] sm:mt-5 sm:text-6xl lg:text-[76px]">
                 Nosso
-                <span className="block text-[var(--loja-primary)]">
+                <span className="hero-sublinhado block text-[var(--loja-primary)]">
                   Cardápio
+                </span>
+                <span className="mt-1 block text-[0.52em] font-semibold text-[var(--loja-secondary)]">
+                  feito pra <PalavraGirando palavras={["você", "celebrar", "presentear", "aproveitar"]} />
                 </span>
               </h1>
 
-              <p className="mt-5 max-w-md text-base leading-relaxed text-[#75655D] sm:text-lg">
+              <p className="hero-entra hero-entra-2 mt-3 max-w-md text-[15px] leading-relaxed text-[var(--loja-muted)] sm:mt-5 sm:text-lg">
                 Escolha seus favoritos e faça seu pedido direto por aqui.
               </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-6">
                 <a
                   href="#produtos"
                   className="rounded-full bg-[var(--loja-primary)] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(0,0,0,.18)] transition hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--loja-primary)_88%,black)]"
@@ -4984,15 +5401,16 @@ export default function App() {
                   Ver cardápio
                 </a>
 
-                <span className="rounded-full border border-[#E4D7CC] bg-white/80 px-4 py-3 text-xs font-bold text-[#786860]">
+                <span className="rounded-full border border-[var(--loja-line)] bg-white/80 px-4 py-3 text-xs font-bold text-[var(--loja-muted)]">
                   Peça pelo cardápio
                 </span>
               </div>
 
-              <div className="mt-7 flex items-center gap-3">
+
+              <div className="mt-5 hidden items-center gap-3 sm:flex">
                 <div className="h-px w-10 bg-[var(--loja-primary)]" />
 
-                <span className="max-w-[70vw] truncate text-[11px] font-extrabold uppercase tracking-[.13em] text-[#9A8880]">
+                <span className="max-w-[70vw] truncate text-[11px] font-extrabold uppercase tracking-[.13em] text-[var(--loja-muted)]">
                   {storeName}
                 </span>
               </div>
@@ -5001,14 +5419,15 @@ export default function App() {
             <div className="relative mx-auto w-full max-w-[620px]">
               {storeSettings?.coverUrl || storeLogo ? (
                 <img
-                  src={storeSettings?.coverUrl || storeLogo || ""}
+                  src={imagemLeve(storeSettings?.coverUrl || storeLogo || "", 1200)}
+                  onError={fotoFallback(storeSettings?.coverUrl || storeLogo)}
                   alt={storeName}
-                  className="aspect-[4/3] w-full rounded-[28px] border-[5px] border-white object-cover shadow-[0_18px_45px_rgba(82,58,46,.16)]"
+                  className="aspect-[16/9] w-full rounded-[28px] sm:aspect-[4/3] border-[5px] border-white object-cover shadow-[0_18px_45px_rgba(82,58,46,.16)]"
                 />
               ) : (
                 <div
                   aria-hidden="true"
-                  className="grid aspect-[4/3] w-full place-items-center rounded-[28px] border-[5px] border-white bg-[var(--loja-primary)] font-display text-8xl font-semibold text-white shadow-[0_18px_45px_rgba(82,58,46,.16)]"
+                  className="grid aspect-[16/9] w-full place-items-center rounded-[28px] sm:aspect-[4/3] border-[5px] border-white bg-[var(--loja-primary)] font-display text-8xl font-semibold text-white shadow-[0_18px_45px_rgba(82,58,46,.16)]"
                 >
                   {storeName.trim().charAt(0).toUpperCase() || "L"}
                 </div>
@@ -5016,6 +5435,36 @@ export default function App() {
             </div>
           </div>
         </section>
+        )}
+
+        {mostrarVitrine && promoBanner && (
+          <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 sm:pt-7" aria-label="Promoção">
+            <button
+              type="button"
+              onClick={() => setSelectedProduct(promoBanner.product)}
+              className="group relative flex w-full items-center gap-4 overflow-hidden rounded-[26px] bg-gradient-to-r from-[var(--loja-primary)] to-[var(--loja-secondary)] p-4 text-left text-white shadow-[0_16px_38px_-14px_var(--loja-primary)] transition hover:-translate-y-0.5 sm:gap-6 sm:p-6"
+            >
+              <img
+                src={imagemLeve(promoBanner.product.image, 320)}
+                onError={fotoFallback(promoBanner.product.image)}
+                alt={promoBanner.product.name}
+                className="h-20 w-20 shrink-0 rounded-[18px] border-2 border-white/60 object-cover sm:h-24 sm:w-24"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="inline-flex rounded-full bg-white px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-primary)]">
+                  🔥 Promoção
+                </span>
+                <strong className="mt-2 block truncate font-display text-2xl font-bold leading-tight sm:text-3xl">
+                  {promoBanner.product.name}
+                </strong>
+                <span className="mt-1 block text-sm font-semibold text-white/85">
+                  <s className="mr-2 opacity-75">{money(promoBanner.product.price)}</s>
+                  {money(promoBanner.product.promo_price as number)} · toque pra pedir
+                </span>
+              </span>
+              <span aria-hidden="true" className="hidden shrink-0 text-3xl font-bold transition group-hover:translate-x-1 sm:block">→</span>
+            </button>
+          </section>
         )}
 
         <section
@@ -5034,11 +5483,11 @@ export default function App() {
             ✨ Faça do seu jeito
           </span>
 
-          <h2 className="mt-3 font-display text-2xl font-semibold leading-tight text-[#3F3530] sm:text-3xl">
+          <h2 className="mt-3 font-display text-2xl font-semibold leading-tight text-[var(--loja-ink)] sm:text-3xl">
             🎂 Monte seu bolo personalizado
           </h2>
 
-          <p className="mt-2 max-w-lg text-sm leading-relaxed text-[#75655D]">
+          <p className="mt-2 max-w-lg text-sm leading-relaxed text-[var(--loja-muted)]">
             Escolha tamanho, massa, recheio, decoração e conte para a gente como você imaginou seu bolo.
           </p>
         </div>
@@ -5055,26 +5504,62 @@ export default function App() {
   </div>
 )}
           
-          <div className="-mx-4 overflow-x-auto px-4 pb-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
+          <div className="sticky top-[76px] z-20 -mx-4 border-b border-[var(--loja-line)] bg-[color-mix(in_srgb,var(--loja-bg)_94%,transparent)] px-4 pb-3 pt-3 backdrop-blur-xl sm:-mx-6 sm:px-6">
+            <label className="flex items-center gap-2.5 rounded-full border border-[var(--loja-line)] bg-white px-4 py-3 shadow-sm focus-within:border-[var(--loja-primary)]">
+              <span aria-hidden="true" className="text-base">🔎</span>
+              <input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder={isMare ? "Buscar uma doçura…" : "Buscar no cardápio…"}
+                aria-label="Buscar no cardápio"
+                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--loja-ink)] outline-none placeholder:text-[var(--loja-muted)]"
+              />
+              {busca && (
+                <button type="button" onClick={() => setBusca("")} aria-label="Limpar busca"
+                  className="shrink-0 rounded-full bg-[var(--loja-soft)] px-2.5 py-1 text-xs font-extrabold text-[var(--loja-primary)]">
+                  Limpar
+                </button>
+              )}
+            </label>
+            <div className="mt-3 overflow-x-auto [scrollbar-width:none]">
             <div className="flex w-max gap-2">
-              {categories.map((item) => (
+              {categories.map((item) => {
+                const qtd = item === "Todos"
+                  ? products.length
+                  : item === "Mais pedidos"
+                    ? products.filter((p) => p.featured).length
+                    : products.filter((p) => p.category === item).length;
+                return (
                 <button
                   key={item}
-                  onClick={() => setCategory(item)}
-                  className={`rounded-full px-4 py-2.5 text-xs font-extrabold transition sm:px-5 sm:text-sm ${
+                  onClick={(e) => {
+                    setCategory(item);
+                    e.currentTarget.scrollIntoView({ behavior: semMovimento() ? "auto" : "smooth", inline: "center", block: "nearest" });
+                  }}
+                  aria-pressed={category === item}
+                  className={`toque whitespace-nowrap rounded-full px-4 py-2.5 text-xs font-extrabold transition sm:px-5 sm:text-sm ${
                     category === item
-                      ? "bg-[var(--loja-primary)] text-white shadow-[0_6px_15px_rgba(232,94,105,.2)]"
-                      : "border border-[#E6D9CD] bg-white text-[#75655D] hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)] hover:text-[var(--loja-primary)]"
+                      ? "scale-[1.04] bg-[var(--loja-primary)] text-white shadow-[0_6px_15px_rgba(232,94,105,.2)]"
+                      : "border border-[#E6D9CD] bg-white text-[var(--loja-muted)] hover:border-[color-mix(in_srgb,var(--loja-primary)_52%,white)] hover:text-[var(--loja-primary)]"
                   }`}
                 >
                   {item}
+                  {qtd > 0 && (
+                    <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                      category === item ? "bg-white/25 text-white" : "bg-[var(--loja-soft)] text-[var(--loja-primary)]"
+                    }`}>
+                      {qtd}
+                    </span>
+                  )}
                 </button>
-              ))}
+                );
+              })}
+            </div>
             </div>
           </div>
 
-          <div className="mb-5 mt-2 flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-[.11em] text-[#9B8980]">
+          <div className="mb-5 mt-4 flex items-center justify-between">
+            <p className="text-xs font-bold uppercase tracking-[.11em] text-[var(--loja-muted)]">
               {visibleProducts.length}{" "}
               {isMare
                 ? visibleProducts.length === 1
@@ -5085,60 +5570,220 @@ export default function App() {
                   : "itens"}
             </p>
 
-            <span className="ml-4 h-px flex-1 bg-[#EADFD5]" />
+            <span className="ml-4 h-px flex-1 bg-[var(--loja-line)]" />
           </div>
 
           {!productsLoaded ? (
             <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 xl:grid-cols-4" role="status" aria-label="Carregando cardápio">
               {[0,1,2,3].map((i) => (
-                <div key={i} className="animate-pulse rounded-[24px] border border-[#EADFD5] bg-white p-3">
-                  <div className="aspect-square rounded-[18px]" style={{ background: "var(--loja-soft)" }} />
-                  <div className="mt-3 h-4 rounded-full" style={{ background: "var(--loja-border)" }} />
-                  <div className="mt-2 h-4 w-2/3 rounded-full" style={{ background: "var(--loja-soft)" }} />
+                <div key={i} className="rounded-[24px] border border-[var(--loja-line)] bg-white p-3">
+                  <div className="esqueleto aspect-square rounded-[18px]" style={{ background: "var(--loja-soft)" }} />
+                  <div className="esqueleto mt-3 h-4 rounded-full" style={{ background: "var(--loja-border)" }} />
+                  <div className="esqueleto mt-2 h-4 w-2/3 rounded-full" style={{ background: "var(--loja-soft)" }} />
                 </div>
               ))}
             </div>
           ) : visibleProducts.length === 0 ? (
-            <div className="rounded-[28px] border border-dashed border-[#E4D7CC] bg-white/70 px-5 py-12 text-center">
+            <div className="rounded-[28px] border border-dashed border-[var(--loja-line)] bg-white/70 px-5 py-12 text-center">
               <span aria-hidden="true" className="text-4xl">
                 🧺
               </span>
-              <h2 className="mt-4 font-display text-2xl font-semibold text-[#3F3530]">
+              <h2 className="mt-4 font-display text-2xl font-semibold text-[var(--loja-ink)]">
                 {products.length === 0
                   ? "Cardápio em preparação"
                   : "Nada por aqui ainda"}
               </h2>
-              <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[#75655D]">
+              <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[var(--loja-muted)]">
                 {products.length === 0
                   ? isMare
                     ? "Nenhuma doçura disponível no momento. Volte daqui a pouco."
                     : "Esta loja ainda não cadastrou produtos no cardápio. Volte daqui a pouco."
-                  : "Nenhum item nesta categoria por enquanto. Veja as outras categorias do cardápio."}
+                  : busca.trim()
+                    ? `Nada encontrado para “${busca.trim()}”. Tente outro nome ou limpe a busca.`
+                    : "Nenhum item nesta categoria por enquanto. Veja as outras categorias do cardápio."}
               </p>
             </div>
           ) : (
+          <>
           <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 xl:grid-cols-4">
-            {visibleProducts.map((product) => (
+            {(mostrarVitrine ? visibleProducts.slice(0, 8) : visibleProducts).map((product, i) => (
               <ProductCard
                 key={product.id}
                 product={product}
                 onAdd={setSelectedProduct}
                 storeOpen={storeOpen}
+                index={i}
               />
             ))}
           </div>
+
+          {mostrarVitrine && visibleProducts.length > 8 && (
+            <aside className="reveal relative my-7 overflow-hidden rounded-[28px] border border-[color-mix(in_srgb,var(--loja-primary)_30%,white)] bg-gradient-to-br from-[color-mix(in_srgb,var(--loja-primary)_10%,white)] via-white to-[color-mix(in_srgb,var(--loja-secondary)_10%,white)] p-6 shadow-[0_14px_36px_-18px_var(--loja-primary)] sm:p-8" aria-label={`Sobre ${storeName}`}>
+              <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[color-mix(in_srgb,var(--loja-secondary)_16%,transparent)] blur-2xl" />
+              <div className="relative flex flex-col items-start gap-5 sm:flex-row sm:items-center">
+                {storeLogo ? (
+                  <img src={imagemLeve(storeLogo, 240)} onError={fotoFallback(storeLogo)} alt={storeName}
+                    className="h-20 w-20 shrink-0 rounded-full border-4 border-white object-cover shadow-md" />
+                ) : (
+                  <span aria-hidden="true" className="grid h-20 w-20 shrink-0 place-items-center rounded-full border-4 border-white bg-[var(--loja-primary)] font-display text-3xl font-bold text-white shadow-md">
+                    {storeName.trim().charAt(0).toUpperCase() || "L"}
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <span className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[var(--loja-secondary)]">Conheça a loja</span>
+                  <h2 className="mt-1 font-display text-3xl font-bold leading-tight text-[var(--loja-ink)]">{storeName}</h2>
+                  <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-[var(--loja-muted)]">
+                    {isMare
+                      ? "Doces artesanais feitos com amor, coragem e dedicação — escolha, peça por aqui e receba sem bagunça no WhatsApp."
+                      : "Peça direto pelo cardápio: escolha, monte seu pedido e acompanhe tudo organizado, sem bagunça."}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2 text-xs font-extrabold">
+                    <span className={`rounded-full px-3 py-1.5 ${storeOpen ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
+                      {storeOpen ? "🟢 Aberta agora" : "🔴 Fechada no momento"}
+                      {storeOpen && storeSettings ? ` · preparo ~${storeSettings.prepMinutes} min` : ""}
+                    </span>
+                    {storeSettings && todayHoursLabel(storeSettings.openingHours) && (
+                      <span className="rounded-full bg-white px-3 py-1.5 text-[var(--loja-muted)]">🕐 {todayHoursLabel(storeSettings.openingHours)}</span>
+                    )}
+                    <span className="rounded-full bg-white px-3 py-1.5 text-[var(--loja-muted)]">🛵 Entrega e retirada</span>
+                    {(pixDinamicoAtivo || storeSettings?.pixKey) && (
+                      <span className="rounded-full bg-white px-3 py-1.5 text-[var(--loja-muted)]">💠 Pix</span>
+                    )}
+                  </div>
+                </div>
+                {storeWhatsapp && (
+                  <a href={`https://wa.me/${storeWhatsapp}`} target="_blank" rel="noreferrer"
+                    className="shrink-0 rounded-full bg-[#25D366] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition hover:-translate-y-0.5">
+                    Falar com a loja
+                  </a>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {mostrarVitrine && visibleProducts.length > 8 && (
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 xl:grid-cols-4">
+              {visibleProducts.slice(8).map((product, i) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onAdd={setSelectedProduct}
+                  storeOpen={storeOpen}
+                  index={i}
+                />
+              ))}
+            </div>
+          )}
+          </>
           )}
         </section>
+
+        <footer className="border-t border-[var(--loja-line)] bg-[color-mix(in_srgb,var(--loja-primary)_6%,white)]">
+          <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
+            <div>
+              <div className="flex items-center gap-3">
+                {storeLogo ? (
+                  <img src={imagemLeve(storeLogo, 160)} onError={fotoFallback(storeLogo)} alt={storeName}
+                    className="h-12 w-12 rounded-full border-2 border-white object-cover shadow-sm" />
+                ) : (
+                  <span aria-hidden="true" className="grid h-12 w-12 place-items-center rounded-full border-2 border-white bg-[var(--loja-primary)] font-display text-xl font-bold text-white shadow-sm">
+                    {storeName.trim().charAt(0).toUpperCase() || "L"}
+                  </span>
+                )}
+                <strong className="font-display text-2xl font-bold leading-none tracking-tight text-[var(--loja-primary)]">{storeName}</strong>
+              </div>
+              <p className="mt-3 text-sm leading-relaxed text-[var(--loja-muted)]">
+                {isMare
+                  ? "Doces artesanais feitos com amor, coragem e dedicação."
+                  : "Cardápio digital da loja: peça direto por aqui, sem bagunça."}
+              </p>
+              <p className="mt-2 text-sm font-semibold text-[var(--loja-muted)]">
+                {storeOpen ? "🟢 Loja aberta" : "🔴 Loja fechada"}
+                {storeSettings && todayHoursLabel(storeSettings.openingHours) ? ` · ${todayHoursLabel(storeSettings.openingHours)}` : ""}
+                {storeOpen && storeSettings ? ` · preparo ~${storeSettings.prepMinutes} min` : ""}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <BotaoCompartilharLoja storeName={storeName} />
+                {storeWhatsapp && (
+                  <a href={`https://wa.me/${storeWhatsapp}`} target="_blank" rel="noreferrer"
+                    className="inline-flex rounded-full bg-[#25D366] px-4 py-2.5 text-sm font-bold text-white transition hover:-translate-y-0.5">
+                    WhatsApp da loja
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <nav aria-label="Ajuda">
+              <h3 className="text-xs font-extrabold uppercase tracking-[.13em] text-[var(--loja-secondary)]">Ajuda</h3>
+              <ul className="mt-3 space-y-2 text-sm font-semibold text-[var(--loja-muted)]">
+                <li><a href="#produtos" className="hover:text-[var(--loja-primary)]">Como pedir</a></li>
+                <li><a href="#produtos" className="hover:text-[var(--loja-primary)]">Ver o cardápio</a></li>
+                {storeWhatsapp && (
+                  <li><a href={`https://wa.me/${storeWhatsapp}`} target="_blank" rel="noreferrer" className="hover:text-[var(--loja-primary)]">Falar com a loja</a></li>
+                )}
+                <li><button type="button" onClick={() => setLegalAberto("termos")} className="hover:text-[var(--loja-primary)]">Termos de uso</button></li>
+              </ul>
+            </nav>
+
+            <div>
+              <h3 className="text-xs font-extrabold uppercase tracking-[.13em] text-[var(--loja-secondary)]">Informações</h3>
+              {isMare ? (
+                <ul className="mt-3 space-y-1.5 text-sm font-semibold text-[var(--loja-muted)]">
+                  {deliveryAreas.map((a) => (
+                    <li key={a.name}>🛵 {a.name} · {money(a.fee)}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-sm font-semibold text-[var(--loja-muted)]">Entrega e retirada combinadas no pedido.</p>
+              )}
+              <ul className="mt-3 space-y-1.5 text-sm font-semibold text-[var(--loja-muted)]">
+                {(pixDinamicoAtivo || storeSettings?.pixKey) && <li>💠 Pagamento no Pix</li>}
+                {storeSettings?.acceptsCardOnDelivery !== false && <li>💳 Cartão na entrega</li>}
+                {storeSettings?.acceptsCash !== false && <li>💵 Dinheiro</li>}
+              </ul>
+            </div>
+
+            <nav aria-label="Legal e Máximo Menu">
+              <h3 className="text-xs font-extrabold uppercase tracking-[.13em] text-[var(--loja-secondary)]">Legal</h3>
+              <ul className="mt-3 space-y-2 text-sm font-semibold text-[var(--loja-muted)]">
+                <li><button type="button" onClick={() => setLegalAberto("privacidade")} className="hover:text-[var(--loja-primary)]">Política de privacidade</button></li>
+                <li><button type="button" onClick={() => setLegalAberto("cookies")} className="hover:text-[var(--loja-primary)]">Cookies</button></li>
+                <li><button type="button" onClick={() => setLegalAberto("termos")} className="hover:text-[var(--loja-primary)]">Termos de uso</button></li>
+              </ul>
+              <a href="https://maximo-menu.pages.dev/" target="_blank" rel="noreferrer"
+                className="mt-5 inline-flex items-center gap-2.5 rounded-2xl bg-[#111] px-4 py-3 text-left text-white shadow-sm transition hover:-translate-y-0.5">
+                <img src="/maximo-menu-logo.png" alt="" className="h-9 w-9 rounded-full object-cover" />
+                <span className="leading-tight">
+                  <span className="block text-[10px] font-bold uppercase tracking-[.13em] text-white/60">Cardápio digital feito por</span>
+                  <strong className="block text-sm font-extrabold">Máximo <span className="text-[#FF6A00]">Menu</span></strong>
+                </span>
+              </a>
+              <p className="mt-2.5 text-sm font-semibold">
+                <a href="https://instagram.com/maximomenu" target="_blank" rel="noreferrer" className="text-[var(--loja-primary)] hover:underline">
+                  📷 @maximomenu no Instagram
+                </a>
+              </p>
+            </nav>
+          </div>
+          <div className="border-t border-[var(--loja-line)] px-4 pb-28 pt-4 text-center text-xs font-semibold text-[var(--loja-muted)] sm:px-6">
+            © {new Date().getFullYear()} {storeName} · Cardápio digital{" "}
+            <a href="https://maximo-menu.pages.dev/" target="_blank" rel="noreferrer" className="font-extrabold text-[var(--loja-primary)] hover:underline">Máximo Menu</a>
+          </div>
+        </footer>
       </main>
 
       {itemCount > 0 && !cartOpen && (
         <div className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-24px)] max-w-xl -translate-x-1/2">
           <button
+            key={sacolaPulso}
             onClick={() => setCartOpen(true)}
-            className="flex w-full items-center gap-3 rounded-[20px] bg-[var(--loja-secondary)] p-3 text-left text-white shadow-[0_12px_35px_rgba(3,90,94,.35)] transition hover:-translate-y-0.5"
+            className={`${sacolaPulso ? "sacola-pulso " : ""}toque flex w-full items-center gap-3 rounded-[20px] bg-[var(--loja-secondary)] p-3 text-left text-white shadow-[0_12px_35px_rgba(3,90,94,.35)] transition hover:-translate-y-0.5`}
           >
-            <span className="grid h-11 w-11 place-items-center rounded-xl bg-white/15">
+            <span className="relative grid h-11 w-11 place-items-center rounded-xl bg-white/15">
               <Icon name="bag" />
+              <span key={itemCount} className="pop absolute -right-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full border-2 border-[var(--loja-secondary)] bg-white px-1 text-[11px] font-extrabold leading-none text-[var(--loja-secondary)]">
+                {itemCount}
+              </span>
             </span>
 
             <span className="min-w-0 flex-1">
@@ -5149,7 +5794,7 @@ export default function App() {
               <span className="text-xs text-white/75">
                 {itemCount}{" "}
                 {itemCount === 1 ? "item" : "itens"} ·{" "}
-                {money(total)}
+                <NumeroAnimado value={total} format={money} />
               </span>
             </span>
 
@@ -5159,6 +5804,26 @@ export default function App() {
             </span>
           </button>
         </div>
+      )}
+
+      {toast && !cartOpen && (
+        <div key={toast.id} role="status" aria-live="polite"
+          className="toast-entra fixed bottom-24 left-1/2 z-50 flex w-[calc(100%-32px)] max-w-md -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--loja-ink)] py-2.5 pl-4 pr-2.5 text-white shadow-2xl">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-green-500 text-sm font-extrabold">✓</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-bold">{toast.texto}</span>
+          <button type="button" onClick={() => { setToast(null); setCartOpen(true); }}
+            className="toque shrink-0 rounded-full bg-white px-3.5 py-2 text-xs font-extrabold text-[var(--loja-ink)]">
+            Ver pedido
+          </button>
+        </div>
+      )}
+
+      {mostrarTopo && !cartOpen && !selectedProduct && (
+        <button type="button" aria-label="Voltar ao topo"
+          onClick={() => window.scrollTo({ top: 0, behavior: semMovimento() ? "auto" : "smooth" })}
+          className="toast-entra toque fixed bottom-24 right-4 z-40 grid h-11 w-11 place-items-center rounded-full border border-[var(--loja-line)] bg-white text-lg font-extrabold text-[var(--loja-primary)] shadow-lg">
+          ↑
+        </button>
       )}
 
       {selectedProduct && (
@@ -5198,6 +5863,39 @@ export default function App() {
             )
           }
         />
+      )}
+      {legalAberto && (
+        <div className="fixed inset-0 z-50 grid place-items-end bg-black/45 p-0 sm:place-items-center sm:p-6" role="dialog" aria-modal="true"
+          onClick={() => setLegalAberto(null)}>
+          <div className="max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-t-[26px] bg-white p-6 shadow-2xl sm:rounded-[26px]"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4">
+              <h2 className="font-display text-2xl font-bold text-[var(--loja-ink)]">
+                {legalAberto === "privacidade" && "Política de privacidade"}
+                {legalAberto === "cookies" && "Cookies"}
+                {legalAberto === "termos" && "Termos de uso"}
+              </h2>
+              <button type="button" onClick={() => setLegalAberto(null)} aria-label="Fechar"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--loja-soft)] font-extrabold text-[var(--loja-primary)]">✕</button>
+            </div>
+            <div className="mt-3 space-y-3 text-sm leading-relaxed text-[var(--loja-muted)]">
+              {legalAberto === "privacidade" && (<>
+                <p>Os dados que você informa no pedido (nome, WhatsApp e endereço de entrega) são usados só para preparar, entregar e falar sobre o seu pedido nesta loja.</p>
+                <p>Não vendemos seus dados. Pagamentos no Pix ou cartão são processados pelo provedor de pagamento da loja; a loja não guarda os dados do seu cartão.</p>
+                <p>Para pedir correção ou exclusão dos seus dados, fale com a loja pelo WhatsApp{storeWhatsapp ? <> (<a className="font-bold text-[var(--loja-primary)]" href={`https://wa.me/${storeWhatsapp}`} target="_blank" rel="noreferrer">chamar agora</a>)</> : ""}.</p>
+              </>)}
+              {legalAberto === "cookies" && (<>
+                <p>Este cardápio usa apenas o armazenamento essencial do navegador para funcionar — por exemplo, manter você conectado no painel e lembrar preferências do aparelho.</p>
+                <p>Não usamos cookies de publicidade nem rastreamento de terceiros neste cardápio.</p>
+              </>)}
+              {legalAberto === "termos" && (<>
+                <p>Ao fazer um pedido por este cardápio, você confirma os itens, valores e forma de entrega ou retirada mostrados na tela antes de concluir.</p>
+                <p>Preços e disponibilidade podem mudar sem aviso; vale o que estiver no cardápio no momento do pedido. Com a loja fechada, novos pedidos ficam indisponíveis.</p>
+                <p>Problemas com um pedido devem ser tratados direto com a loja pelo WhatsApp.</p>
+              </>)}
+            </div>
+          </div>
+        </div>
       )}
       {temBoloPersonalizado && cakeCustomizerOpen && (
   <CakeCustomizer

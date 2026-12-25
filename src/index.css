@@ -8,6 +8,9 @@
   --loja-bg: #FFF9F2;
   --loja-soft: #fff5f6;
   --loja-border: #f3dfe2;
+  --loja-ink: #3f3530;
+  --loja-muted: #75655d;
+  --loja-line: #e6dad0;
   --loja-font: "DM Sans", sans-serif;
   font-family: var(--loja-font);
   color: #493e38;
@@ -56,7 +59,7 @@ button {
 
 .input {
   min-width: 0;
-  border: 1px solid #e6dad0;
+  border: 1px solid var(--loja-line);
   border-radius: 14px;
   background: #fff;
   padding: 13px 14px;
@@ -182,3 +185,127 @@ h1, h2, h3, h4, p, span, label, button { overflow-wrap: break-word; }
 /* Trava anti-estouro: mídia e campos nunca passam da tela */
 img, svg, video { max-width: 100%; }
 input, select, textarea { min-width: 0; max-width: 100%; }
+
+/* Fundo do cardápio (24/12, reforçado a pedido dele: "não mudou nada"):
+   aurora viva nas cores da loja fixa atrás de tudo + pontinhos + anéis.
+   Presença de verdade nas bordas/topo; centro calmo e cards brancos
+   por cima, então a leitura dos produtos não briga com o fundo.
+   Gradiente animado no espírito do Spell UI (MIT), recriado. */
+.loja-fundo{
+  position:relative;
+  isolation:isolate;
+  background:
+    radial-gradient(color-mix(in srgb, var(--loja-primary) 13%, transparent) 1.2px, transparent 1.3px),
+    linear-gradient(165deg,
+      color-mix(in srgb, var(--loja-primary) 14%, var(--loja-bg)) 0%,
+      var(--loja-bg) 34%,
+      color-mix(in srgb, var(--loja-secondary) 12%, var(--loja-bg)) 72%,
+      color-mix(in srgb, var(--loja-primary) 10%, var(--loja-bg)) 100%);
+  background-size:22px 22px,auto;
+}
+.loja-fundo::before{
+  content:"";
+  position:fixed;
+  inset:-18% -25%;
+  z-index:-1;
+  pointer-events:none;
+  background:
+    radial-gradient(46% 34% at 88% 6%, color-mix(in srgb, var(--loja-primary) 42%, transparent), transparent 70%),
+    radial-gradient(42% 32% at 6% 22%, color-mix(in srgb, var(--loja-secondary) 38%, transparent), transparent 70%),
+    radial-gradient(40% 30% at 94% 58%, color-mix(in srgb, var(--loja-secondary) 30%, transparent), transparent 70%),
+    radial-gradient(44% 32% at 10% 86%, color-mix(in srgb, var(--loja-primary) 34%, transparent), transparent 70%),
+    radial-gradient(30% 22% at 52% 40%, color-mix(in srgb, var(--loja-primary) 16%, transparent), transparent 70%);
+  filter:blur(28px) saturate(1.15);
+  animation:fundo-aurora 26s ease-in-out infinite alternate;
+}
+.loja-fundo::after{
+  content:"";
+  position:fixed;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background:
+    radial-gradient(340px 340px at 108% 12%, transparent 58%, color-mix(in srgb, var(--loja-primary) 22%, transparent) 59%, color-mix(in srgb, var(--loja-primary) 22%, transparent) 62%, transparent 63%),
+    radial-gradient(260px 260px at -70px 64%, transparent 58%, color-mix(in srgb, var(--loja-secondary) 20%, transparent) 59%, color-mix(in srgb, var(--loja-secondary) 20%, transparent) 62%, transparent 63%),
+    radial-gradient(180px 180px at 96% 92%, transparent 58%, color-mix(in srgb, var(--loja-primary) 18%, transparent) 59%, color-mix(in srgb, var(--loja-primary) 18%, transparent) 62%, transparent 63%);
+}
+@keyframes fundo-aurora{
+  from{transform:translate3d(-1.5%,-1%,0) scale(1)}
+  to{transform:translate3d(1.5%,1.5%,0) scale(1.06)}
+}
+@media (prefers-reduced-motion: reduce){
+  .loja-fundo::before{animation:none}
+}
+
+/* Interatividade do cardápio (24/12/2026): entrada suave dos cards
+   (Magic UI Blur Fade recriado), pop, pulso da sacola, toast, modal
+   subindo, sacola deslizando, esqueleto com brilho e toque físico.
+   Só transform/opacity — leve em celular fraco. */
+.reveal{opacity:0;transform:translateY(16px) scale(.985);filter:blur(5px);transition:opacity .55s cubic-bezier(.22,1,.36,1),transform .55s cubic-bezier(.22,1,.36,1),filter .55s cubic-bezier(.22,1,.36,1)}
+.reveal-visivel{opacity:1;transform:none;filter:none}
+@keyframes pop{0%{transform:scale(.4)}55%{transform:scale(1.28)}100%{transform:scale(1)}}
+.pop{animation:pop .38s cubic-bezier(.22,1,.36,1) both}
+@keyframes sacola-pulso{0%{transform:scale(1)}35%{transform:scale(1.045)}65%{transform:scale(.99)}100%{transform:scale(1)}}
+.sacola-pulso{animation:sacola-pulso .45s cubic-bezier(.22,1,.36,1)}
+@keyframes toast-entra{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+.toast-entra{animation:toast-entra .35s cubic-bezier(.22,1,.36,1) both}
+@keyframes sobe{from{opacity:0;transform:translateY(36px) scale(.985)}to{opacity:1;transform:none}}
+.sobe{animation:sobe .38s cubic-bezier(.22,1,.36,1) both}
+@keyframes desliza{from{transform:translateX(56px);opacity:.4}to{transform:none;opacity:1}}
+.desliza{animation:desliza .34s cubic-bezier(.22,1,.36,1) both}
+@keyframes fundo-esmaece{from{opacity:0}to{opacity:1}}
+.fundo-esmaece{animation:fundo-esmaece .25s ease-out both}
+.esqueleto{position:relative;overflow:hidden}
+.esqueleto::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.65) 50%,transparent 70%);animation:brilho-esqueleto 1.4s ease-in-out infinite}
+@keyframes brilho-esqueleto{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.toque{transition:transform .14s cubic-bezier(.22,1,.36,1)}
+.toque:active{transform:scale(.94)}
+@media (prefers-reduced-motion: reduce){
+  .reveal{opacity:1;transform:none;filter:none;transition:none}
+  .pop,.sacola-pulso,.toast-entra,.sobe,.desliza,.fundo-esmaece,.esqueleto::after{animation:none}
+  .toque{transition:none}
+  .toque:active{transform:none}
+  html{scroll-behavior:auto}
+}
+
+
+/* Animação do topo (24/12/2026, no lugar da vitrine que ele mandou
+   tirar): palavra girando na headline (aparece/sai/entra),
+   sublinhado desenhando, entrada cinematográfica e formas
+   flutuando nas cores da loja. Só transform/opacity. */
+@keyframes hero-entra{from{opacity:0;transform:translateY(18px);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+.hero-entra{animation:hero-entra .7s cubic-bezier(.22,1,.36,1) both}
+.hero-entra-2{animation-delay:.14s}
+.hero-sublinhado{position:relative;z-index:0;width:fit-content;padding-bottom:.1em}
+.hero-sublinhado::after{content:"";position:absolute;z-index:-1;left:0;bottom:.045em;height:.07em;width:100%;border-radius:999px;background:linear-gradient(90deg,var(--loja-primary),var(--loja-secondary));transform-origin:left;animation:sublinha-desenha 1s .45s cubic-bezier(.22,1,.36,1) both}
+@keyframes sublinha-desenha{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.palavra-gira{display:inline-block;height:1.18em;overflow:hidden;vertical-align:-0.16em;mask-image:linear-gradient(transparent,black 18%,black 82%,transparent)}
+.palavra-gira-trilho{display:flex;flex-direction:column;animation:palavra-gira 9s cubic-bezier(.65,0,.25,1) infinite}
+.palavra-gira-item{display:block;height:1.18em;line-height:1.18em;white-space:nowrap}
+@keyframes palavra-gira{
+  0%,18%{transform:translateY(0)}
+  25%,43%{transform:translateY(-1.18em)}
+  50%,68%{transform:translateY(-2.36em)}
+  75%,93%{transform:translateY(-3.54em)}
+  100%{transform:translateY(-4.72em)}
+}
+.flutua{position:absolute;color:var(--loja-primary);opacity:.35;animation:flutua 7s ease-in-out infinite alternate;will-change:transform}
+.flutua-1{left:4%;top:16%;font-size:22px}
+.flutua-2{left:46%;top:8%;width:14px;height:14px;border-radius:50%;background:var(--loja-secondary);opacity:.4;animation-duration:9s}
+.flutua-3{right:8%;top:20%;font-size:20px;color:var(--loja-secondary);animation-duration:8s}
+.flutua-4{left:12%;bottom:14%;width:44px;height:44px;border-radius:50%;border:3px solid var(--loja-primary);opacity:.22;animation-duration:11s}
+.flutua-5{right:38%;bottom:10%;font-size:16px;animation-duration:6s}
+.flutua-6{right:4%;bottom:30%;width:10px;height:10px;border-radius:50%;background:var(--loja-primary);opacity:.45;animation-duration:7.5s}
+@keyframes flutua{from{transform:translateY(0) rotate(-6deg)}to{transform:translateY(-22px) rotate(8deg)}}
+@media (prefers-reduced-motion: reduce){
+  .hero-entra,.hero-sublinhado::after,.palavra-gira-trilho,.flutua{animation:none}
+}
+
+/* Celular: formas flutuantes só nas bordas, nunca sobre o texto
+   (print do Guilherme 24/12 22:30 — coração sobre o "Nosso"). */
+@media (max-width:640px){
+  .flutua-1,.flutua-4,.flutua-5{display:none}
+  .flutua-2{left:auto;right:16%;top:10px;width:10px;height:10px;opacity:.3}
+  .flutua-3{right:10px;top:96px;font-size:15px;opacity:.3}
+  .flutua-6{right:12px;bottom:14%;opacity:.3}
+}

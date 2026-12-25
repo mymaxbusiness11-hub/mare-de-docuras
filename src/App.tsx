@@ -5064,16 +5064,25 @@ export default function App() {
     );
   }, [category, products, busca]);
 
-  const promoBanner = useMemo(() => {
-    const promos = products.filter(
-      (p) => !p.soldOut && p.promo_active && p.promo_price && p.price > p.promo_price
-    );
-    if (!promos.length) return null;
-    const melhor = [...promos].sort(
-      (a, b) => 1 - (b.promo_price as number) / b.price - (1 - (a.promo_price as number) / a.price)
-    )[0];
-    return { product: melhor };
-  }, [products]);
+  // Faixa de DESTAQUE (decisão dele 24/12 22:57): a loja escolhe no
+  // painel o que destacar (featured); promoção continua entrando.
+  const destaquesTopo = useMemo(() => products.filter(
+    (p) => !p.soldOut && (p.featured || (p.promo_active && p.promo_price && p.price > p.promo_price))
+  ), [products]);
+  const destaquesRef = useRef<HTMLDivElement | null>(null);
+  const [destaqueAtivo, setDestaqueAtivo] = useState(0);
+  const destaquePausaRef = useRef(0);
+  useEffect(() => {
+    if (destaquesTopo.length < 2) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const id = window.setInterval(() => {
+      if (Date.now() < destaquePausaRef.current) return;
+      const el = destaquesRef.current; if (!el) return;
+      const prox = (destaqueAtivo + 1) % destaquesTopo.length;
+      el.scrollTo({ left: prox * el.clientWidth, behavior: "smooth" });
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [destaquesTopo.length, destaqueAtivo]);
   const mostrarVitrine = category === "Todos" && !busca.trim() && productsLoaded;
 
   const itemCount = cart.reduce(
@@ -5431,33 +5440,34 @@ export default function App() {
         </section>
         )}
 
-        {mostrarVitrine && promoBanner && (
-          <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 sm:pt-7" aria-label="Promoção">
-            <button
-              type="button"
-              onClick={() => setSelectedProduct(promoBanner.product)}
-              className="group relative flex w-full items-center gap-4 overflow-hidden rounded-[26px] bg-gradient-to-r from-[var(--loja-primary)] to-[var(--loja-secondary)] p-4 text-left text-white shadow-[0_16px_38px_-14px_var(--loja-primary)] transition hover:-translate-y-0.5 sm:gap-6 sm:p-6"
-            >
-              <img
-                src={imagemLeve(promoBanner.product.image, 320)}
-                onError={fotoFallback(promoBanner.product.image)}
-                alt={promoBanner.product.name}
-                className="h-20 w-20 shrink-0 rounded-[18px] border-2 border-white/60 object-cover sm:h-24 sm:w-24"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="inline-flex rounded-full bg-white px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-primary)]">
-                  🔥 Promoção
-                </span>
-                <strong className="mt-2 block truncate font-display text-2xl font-bold leading-tight sm:text-3xl">
-                  {promoBanner.product.name}
-                </strong>
-                <span className="mt-1 block text-sm font-semibold text-white/85">
-                  <s className="mr-2 opacity-75">{money(promoBanner.product.price)}</s>
-                  {money(promoBanner.product.promo_price as number)} · toque pra pedir
-                </span>
-              </span>
-              <span aria-hidden="true" className="hidden shrink-0 text-3xl font-bold transition group-hover:translate-x-1 sm:block">→</span>
-            </button>
+        {mostrarVitrine && destaquesTopo.length > 0 && (
+          <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 sm:pt-7" aria-label="Destaques da loja">
+            <div ref={destaquesRef}
+              onScroll={(e) => { const el=e.currentTarget; setDestaqueAtivo(Math.round(el.scrollLeft/el.clientWidth)); }}
+              onTouchStart={() => { destaquePausaRef.current = Date.now()+6000; }}
+              className="flex snap-x snap-mandatory overflow-x-auto rounded-[26px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {destaquesTopo.map((product) => {
+                const promo = product.promo_active && product.promo_price && product.price > product.promo_price;
+                const selo = promo ? "🔥 Promoção" : product.is_new ? "✨ Novidade" : "⭐ Destaque";
+                return (
+                <button key={product.id} type="button" onClick={() => setSelectedProduct(product)}
+                  className="group relative flex w-full shrink-0 snap-center items-center gap-4 overflow-hidden bg-gradient-to-r from-[var(--loja-primary)] to-[var(--loja-secondary)] p-4 text-left text-white sm:gap-6 sm:p-6">
+                  <img src={imagemLeve(product.image, 320)} onError={fotoFallback(product.image)} alt={product.name}
+                    className="h-20 w-20 shrink-0 rounded-[18px] border-2 border-white/60 object-cover sm:h-24 sm:w-24" />
+                  <span className="min-w-0 flex-1">
+                    <span className="inline-flex rounded-full bg-white px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-[var(--loja-primary)]">{selo}</span>
+                    <strong className="mt-2 block truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{product.name}</strong>
+                    <span className="mt-1 block text-sm font-semibold text-white/85">
+                      {promo ? <><s className="mr-2 opacity-75">{money(product.price)}</s>{money(product.promo_price as number)}</> : money(product.price)} · toque pra pedir
+                    </span>
+                  </span>
+                  <span aria-hidden="true" className="hidden shrink-0 text-3xl font-bold transition group-hover:translate-x-1 sm:block">→</span>
+                </button>);})}
+            </div>
+            {destaquesTopo.length > 1 && (
+              <div className="mt-2 flex justify-center gap-1.5" aria-hidden="true">
+                {destaquesTopo.map((p,i)=>(<span key={p.id} className={`h-1.5 rounded-full transition-all ${i===destaqueAtivo?"w-5 bg-[var(--loja-primary)]":"w-1.5 bg-[var(--loja-primary)]/30"}`} />))}
+              </div>)}
           </section>
         )}
 

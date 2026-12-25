@@ -4527,7 +4527,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     <p className="font-medium text-gray-800">
 
-                      Marcar como “Mais pedido”
+                      ⭐ Destacar no topo do cardápio
 
                     </p>
 
@@ -4535,7 +4535,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
                     <p className="text-sm text-gray-500">
 
-                      Destaca o produto no cardápio.
+                      Aparece na faixa de destaques lá em cima do cardápio. Promoção também entra sozinha.
 
                     </p>
 

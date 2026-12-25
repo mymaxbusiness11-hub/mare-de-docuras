@@ -1,9 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Admin from "./Admin";
 import Convite from "./Convite";
-// Fotos do hero vêm dos produtos cadastrados (24/12): os arquivos locais
-// antigos eram ponteiros Git LFS e quebravam fora do GitHub/Vercel.
+// Fotos do hero da Maré são as fotos dos bolos dela (correção dele
+// 24/12 22:44 — não trocar por foto de produto). Arquivos reais no
+// repo via Git LFS; a Vercel resolve no build de produção.
+import boloHero1 from "./imports/IMG_7341.jpeg";
+import boloHero2 from "./imports/IMG_7342.jpeg";
+import boloHero3 from "./imports/IMG_7343.jpeg";
 import { supabase } from "./lib/supabase";
+
+const FOTOS_BOLOS_MARE = [
+  { image: boloHero1, name: "Bolo personalizado da Maré de Doçuras" },
+  { image: boloHero2, name: "Bolo de aniversário da Maré de Doçuras" },
+  { image: boloHero3, name: "Bolo decorado da Maré de Doçuras" },
+];
 
 
 // Rota por loja (Etapa 4, 21/12/2026): "/" continua sendo a Maré,
@@ -561,7 +571,7 @@ function PalavraGirando({ palavras }: { palavras: string[] }) {
 // Foto principal do hero passando sozinha (pedido dele 24/12 22:37):
 // carrossel automático suave das fotos reais dos produtos, pausa ao
 // toque/hover e parado com reduced-motion.
-function FotoHeroCarrossel({ fotos }: { fotos: Product[] }) {
+function FotoHeroCarrossel({ fotos }: { fotos: { image: string; name: string }[] }) {
   const [atual, setAtual] = useState(0);
   const [pausado, setPausado] = useState(false);
   const retomaRef = useRef<number | null>(null);
@@ -603,7 +613,7 @@ function FotoHeroCarrossel({ fotos }: { fotos: Product[] }) {
     >
       {fotos.map((foto, i) => (
         <img
-          key={`${foto.id}-${i}`}
+          key={`${foto.image}-${i}`}
           src={imagemLeve(foto.image, 640)}
           onError={fotoFallback(foto.image)}
           alt={i === atual ? foto.name : ""}
@@ -5054,18 +5064,6 @@ export default function App() {
     );
   }, [category, products, busca]);
 
-  // Fotos principais do hero: produtos reais cadastrados (mais pedido,
-  // promoção e novo primeiro). Sem foto cadastrada, tile suave — nunca
-  // imagem quebrada.
-  const heroFotos = useMemo(() => {
-    const comFoto = products.filter((p) => p.image && p.image !== PRODUTO_SEM_FOTO);
-    const peso = (p: Product) =>
-      (p.featured ? 0 : 1) +
-      (p.promo_active ? 0 : 2) +
-      (p.is_new ? 0 : 4) +
-      (/bebida|refrigerante|suco|agua|água/i.test(p.category) ? 8 : 0);
-    return [...comFoto].sort((a, b) => peso(a) - peso(b)).slice(0, 8);
-  }, [products]);
   const promoBanner = useMemo(() => {
     const promos = products.filter(
       (p) => !p.soldOut && p.promo_active && p.promo_price && p.price > p.promo_price
@@ -5280,9 +5278,7 @@ export default function App() {
             <div className="relative mx-auto w-full max-w-[620px]">
               <div className="relative grid grid-cols-2 gap-3 sm:gap-4">
                 <div className="group relative aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[var(--loja-soft)] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1">
-                  <FotoHeroCarrossel
-                    fotos={heroFotos.length > 3 ? [heroFotos[0], ...heroFotos.slice(3)] : heroFotos}
-                  />
+                  <FotoHeroCarrossel fotos={FOTOS_BOLOS_MARE} />
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-white/5" />
 
@@ -5292,11 +5288,10 @@ export default function App() {
                 </div>
 
                 <div className="group relative hidden aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[var(--loja-soft)] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1 sm:block">
-                  {heroFotos[1] ? (
+                  {FOTOS_BOLOS_MARE[1] ? (
                     <img
-                      src={imagemLeve(heroFotos[1].image, 640)}
-                      onError={fotoFallback(heroFotos[1].image)}
-                      alt={heroFotos[1].name}
+                      src={FOTOS_BOLOS_MARE[1].image}
+                      alt={FOTOS_BOLOS_MARE[1].name}
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
                   ) : (
@@ -5311,11 +5306,10 @@ export default function App() {
                 </div>
 
                 <div className="group relative hidden aspect-square overflow-hidden rounded-[28px] border-[5px] border-white bg-[var(--loja-soft)] shadow-[0_18px_45px_rgba(82,58,46,.16)] transition duration-500 hover:-translate-y-1 sm:block">
-                  {heroFotos[2] ? (
+                  {FOTOS_BOLOS_MARE[2] ? (
                     <img
-                      src={imagemLeve(heroFotos[2].image, 640)}
-                      onError={fotoFallback(heroFotos[2].image)}
-                      alt={heroFotos[2].name}
+                      src={FOTOS_BOLOS_MARE[2].image}
+                      alt={FOTOS_BOLOS_MARE[2].name}
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
                   ) : (
@@ -5752,7 +5746,7 @@ export default function App() {
               </ul>
               <a href="https://maximo-menu.pages.dev/" target="_blank" rel="noreferrer"
                 className="mt-5 inline-flex items-center gap-2.5 rounded-2xl bg-[#111] px-4 py-3 text-left text-white shadow-sm transition hover:-translate-y-0.5">
-                <img src="/maximo-menu-logo.png" alt="" className="h-9 w-9 rounded-full object-cover" />
+                <img src="/maximo-menu-logo.svg" alt="Máximo Menu" className="h-9 w-9 rounded-full object-cover" />
                 <span className="leading-tight">
                   <span className="block text-[10px] font-bold uppercase tracking-[.13em] text-white/60">Cardápio digital feito por</span>
                   <strong className="block text-sm font-extrabold">Máximo <span className="text-[#FF6A00]">Menu</span></strong>

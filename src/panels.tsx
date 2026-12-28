@@ -7,7 +7,7 @@ import { toast } from "sonner";
 // A roupa (logo/cores/fonte) é sempre da loja; a estrutura é que evolui.
 // Lógica e dados são reaproveitados por dentro — visual, não.
 
-export type PanelSection = "products" | "orders" | "cakes" | "settings" | "gestao" | "crescimento";
+export type PanelSection = "products" | "orders" | "cakes" | "settings" | "gestao" | "crescimento" | "maximomenu";
 type NavItem = { key: PanelSection; icon: string; label: string; badge?: number };
 type ShellProps = {
   store: StoreInfo | null;
@@ -62,6 +62,7 @@ export function BasicoPanel({ store, section, onNavigate, newOrders, pendingCake
     { key: "orders", icon: "🛍️", label: "Pedidos", badge: newOrders },
     { key: "cakes", icon: "🎂", label: "Bolos", badge: pendingCakes },
     { key: "settings", icon: "⚙️", label: "Configurações" },
+    { key: "maximomenu", icon: "🦊", label: "Máximo Menu" },
   ];
   const lojaUrl = store?.slug && typeof window !== "undefined" ? window.location.origin + "/" + store.slug : "";
   return (
@@ -88,7 +89,7 @@ export function BasicoPanel({ store, section, onNavigate, newOrders, pendingCake
           </div>
         )}
       </div>
-      <div className="entrada-suave entrada-suave-2 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 lg:gap-4 mb-6 lg:mb-8">
+      <div className="entrada-suave entrada-suave-2 grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3 lg:gap-4 mb-6 lg:mb-8">
         {items.map((it) => (
           <button key={it.key} onClick={() => onNavigate(it.key)}
             className={`rounded-2xl px-2 py-3 text-[15px] sm:px-3 sm:py-4 lg:py-5 lg:text-base font-bold transition ${section === it.key ? "bg-[var(--loja-primary)] text-white shadow-sm" : "bg-[var(--loja-soft)] text-gray-700 border border-[var(--loja-border)]"}`}>
@@ -108,7 +109,7 @@ export function BasicoPanel({ store, section, onNavigate, newOrders, pendingCake
 export type GestaoTab = "dashboard"|"relatorio"|"financas"|"clientes"|"cupons"|"fidelidade"|"agendamento"|"meta"|"cuidado"|"comanda"|"funcionarios";
 const GRUPOS: [string,[string,string,PanelSection|GestaoTab][]][] = [
  ["Gestão",[["📊","Dashboard","dashboard"],["🛍️","Pedidos","orders"],["📈","Relatório de vendas","relatorio"],["💰","Finanças","financas"],["🎯","Meta do mês","meta"],["👥","Clientes","clientes"]]],
- ["Vender mais",[["🎟️","Cupons","cupons"],["⭐","Fidelidade","fidelidade"],["🗓️","Agendamento","agendamento"],["🧡","Cuidado R$ 39/mês","cuidado"]]],
+ ["Vender mais",[["🦊","Máximo Menu","maximomenu"],["🎟️","Cupons","cupons"],["⭐","Fidelidade","fidelidade"],["🗓️","Agendamento","agendamento"],["🧡","Cuidado R$ 39/mês","cuidado"]]],
  ["A loja (Básico)",[["📦","Produtos","products"],["🎂","Bolos personalizados","cakes"],["🖨️","Imprimir comanda","comanda"],["🧑‍🤝‍🧑","Funcionários","funcionarios"],["⚙️","Configurações","settings"]]],
 ];
 function DarkShell({store,section,onNavigate,newOrders,pendingCakes,children,selo,premium,gestaoTab:gestaoTabProp,onGestaoTab}:ShellProps&{selo:string;premium?:boolean}){
@@ -119,7 +120,7 @@ function DarkShell({store,section,onNavigate,newOrders,pendingCakes,children,sel
  // e o 1o clique em Imprimir comanda caía na Dashboard (bug 21/12).
  const gestaoTab=gestaoTabProp??gestaoTabInterna;
  const setGestaoTab=(t:GestaoTab)=>{ setGestaoTabInterna(t); onGestaoTab?.(t); };
- const act=(t:PanelSection|GestaoTab)=>{ setMais(false); if(["products","orders","cakes","settings"].includes(t)) onNavigate(t as PanelSection); else { setGestaoTab(t as GestaoTab); onNavigate("gestao"); } };
+ const act=(t:PanelSection|GestaoTab)=>{ setMais(false); if(["products","orders","cakes","settings","maximomenu"].includes(t)) onNavigate(t as PanelSection); else { setGestaoTab(t as GestaoTab); onNavigate("gestao"); } };
  const isActive=(t:string)=> section===t || (section==="gestao"&&gestaoTab===t);
  return (<div className="painel-previa pb-24 lg:pb-6">
   <div className="lg:grid lg:grid-cols-[272px_minmax(0,1fr)] xl:grid-cols-[288px_minmax(0,1fr)] lg:gap-6 xl:gap-8 items-start">

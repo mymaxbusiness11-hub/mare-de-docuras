@@ -4,6 +4,7 @@ import { supabase } from "./lib/supabase";
 import type { StoreInfo } from "./Intermediario";
 // Gestão (gráficos/calendário) carrega sob demanda: não pesa a abertura.
 const Intermediario = lazy(() => import("./Intermediario"));
+const MaximoMenu = lazy(() => import("./MaximoMenu"));
 import { StorageImage, StorageFileButton } from "./StorageImage";
 import Premium from "./Premium";
 import PlanCelebration from "./PlanCelebration";
@@ -25,7 +26,7 @@ import {
 
 
 
-type Section = "products" | "orders" | "cakes" | "settings" | "gestao" | "crescimento";
+type Section = "products" | "orders" | "cakes" | "settings" | "gestao" | "crescimento" | "maximomenu";
 
 type OrderFilter = "new" | "production" | "ready" | "history";
 
@@ -377,9 +378,16 @@ export default function Admin() {
       root.setProperty("--loja-soft", `color-mix(in srgb, ${identity.primary_color} 10%, white)`);
       root.setProperty("--loja-border", `color-mix(in srgb, ${identity.primary_color} 28%, white)`);
       root.setProperty("--loja-font", `"${identity.font_family}", sans-serif`);
-      if (cfg) setStoreOpen(Boolean((cfg as any).is_open)); setStoreInfo({ ...st, ...identity });
+      if (cfg) setStoreOpen(Boolean((cfg as any).is_open));
+      // Prévia só no laboratório: ?ver=basico mostra o painel como Básico sem
+      // upgrade (cuidado/módulos não ativos), sem mudar plano no banco.
+      // Travado por hostname de teste/local — nunca vale em produção.
+      const verBasico = (location.hostname.includes("maximo-menu-teste") || location.hostname === "localhost")
+        && new URLSearchParams(location.search).get("ver") === "basico";
+      const stView = verBasico ? { ...st, plan: "basico", care_active: false } : st;
+      setStoreInfo({ ...stView, ...identity });
       setStoreLoadError("");
-      setSection((prev) => prev === "products" ? (st.plan === "premium" ? "crescimento" : st.plan === "intermediario" ? "gestao" : "products") : prev); void loadProducts(); void loadOrders(true); void loadCakeRequests(true); return true; }
+      setSection((prev) => verBasico ? "maximomenu" : prev === "products" ? (st.plan === "premium" ? "crescimento" : st.plan === "intermediario" ? "gestao" : "products") : prev); void loadProducts(); void loadOrders(true); void loadCakeRequests(true); return true; }
     if (!data) {
       setStoreLoadError("Sua conta entrou, mas ainda não está ligada a nenhuma loja. Se você entrou com Google, confira se é o mesmo e-mail do convite. Se acabou de comprar, peça o convite de acesso.");
     } else {
@@ -2423,6 +2431,21 @@ async function deleteCakeRequest(request: CakeRequest) {
           {storeInfo && <PlanCelebration store={storeInfo} />}
           {section === "gestao" && isIntermediario && storeInfo && <Suspense fallback={<p className="text-sm text-[#7a6a63] py-8 text-center">Abrindo a gestão da loja…</p>}><Intermediario store={storeInfo} onPrintOrder={imprimirPedido} autoPrintComanda={autoPrintComanda} onSeeOrders={() => setSection("orders")} tab={gestaoTab} onTabChange={setGestaoTab} storeOpen={storeOpen} togglingStore={loadingStoreStatus} onToggleStore={(v) => void toggleStoreStatus(v)} /></Suspense>}
           {section === "crescimento" && isPremium && storeInfo && <Premium store={storeInfo} />}
+          {section === "maximomenu" && storeInfo && (
+            <Suspense fallback={<p className="text-sm text-[#7a6a63] py-8 text-center">Abrindo o Máximo Menu…</p>}>
+              <MaximoMenu store={storeInfo} sumidosNomes={(() => {
+                const ultimo = new Map<string, { nome: string; quando: number }>();
+                for (const o of orders) {
+                  const chave = (o.customer_phone || o.customer_name || "").replace(/\D/g, "") || o.customer_name;
+                  if (!chave) continue;
+                  const quando = new Date(o.created_at).getTime();
+                  if (!ultimo.has(chave) || quando > ultimo.get(chave)!.quando) ultimo.set(chave, { nome: o.customer_name, quando });
+                }
+                return [...ultimo.values()].filter((c) => Date.now() - c.quando > 30 * 864e5).map((c) => c.nome);
+              })()} />
+            </Suspense>
+          )}
+
 
           {section === "products" && isIntermediario && (<ProductsPrevia products={products} loading={loadingProducts} onCreate={openCreate} onEdit={openEdit} onDelete={deleteProduct} onToggleSoldOut={toggleSoldOut} />)}
           {section === "products" && !isIntermediario && (

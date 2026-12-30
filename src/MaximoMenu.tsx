@@ -21,6 +21,11 @@ import { decideUpsell, type UpsellCard, type UpsellSignals } from "./upsellPopup
 // desenhado/documentado nesta etapa, sem backend novo de campanha.
 
 const WHATS = "5521972347730";
+// Básico (decisão do Guilherme, 29/12/2026): só 3 módulos alugáveis —
+// os que gastam energia nossa (artes, temática) + cupom. O resto é o
+// cérebro do negócio: trancado com cadeado, só no Intermediário, pra
+// o plano não perder valor. Foco é vender Intermediário.
+const ALUGAVEIS_BASICO = ["cupom", "tematica", "artes"];
 const wa = (msg: string) => `https://wa.me/${WHATS}?text=${encodeURIComponent(msg)}`;
 
 // WhatsApp só como ícone pequeno clicável (correção do Guilherme,
@@ -76,6 +81,10 @@ const MM_CSS = `
 .mm-icone{transition:transform .22s ease}
 @keyframes mm-entra{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
 .mm-novo{background:linear-gradient(135deg,#ffa200,#ff3d00)!important;box-shadow:0 6px 16px -4px rgba(255,80,0,.8);animation:mm-novo 2s ease-in-out infinite}
+.mm-intermediario{background:linear-gradient(135deg,#8b5cf6,#6d28d9)!important;box-shadow:0 6px 16px -4px rgba(109,40,217,.75)}
+.mm-desbloquear{background:linear-gradient(135deg,#8b5cf6,#6d28d9 60%,#5b21b6)!important;color:#fff!important;box-shadow:0 8px 22px -6px rgba(109,40,217,.75);transition:transform .18s ease,filter .18s ease}
+.mm-desbloquear:hover{transform:translateY(-2px) scale(1.05);filter:brightness(1.1)}
+.mm-card-trancado:hover{border-color:#7c3aed!important;box-shadow:0 18px 36px -14px rgba(109,40,217,.5)}
 @keyframes mm-novo{0%,100%{transform:rotate(2deg) scale(1)}50%{transform:rotate(-2deg) scale(1.09)}}
 .mm-topo{animation:mm-entra .5s cubic-bezier(.22,1,.36,1) both}
 .mm-leve{position:relative;animation:mm-leve-pulso 2s ease-in-out infinite}
@@ -1017,6 +1026,10 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
       ]);
       if (!vivo || cfg.error || evs.error) return;
       const disabled = new Set((cfg.data ?? []).filter((c: any) => !c.enabled).map((c: any) => c.theme_key));
+      // Básico: cuidado R$10 já vem na contratação — pop-up nunca vende
+      // cuidado de novo pra loja Básico (catálogo do servidor é R$30,
+      // que é o cuidado do Intermediário).
+      if (plano === "basico") disabled.add("cuidado");
       const manual = (cfg.data ?? []).find((c: any) => c.manual_store_id === store.id && c.manual_until && new Date(c.manual_until).getTime() > Date.now());
       const ativosSet = new Set(Object.keys(ativos));
       if (cuidadoAtivo) ativosSet.add("cuidado");
@@ -1040,6 +1053,12 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
   }, [ativosCarregados]);
 
   const soma = MODULOS.reduce((a, m) => a + m.preco, 0);
+  const ehBasico = plano === "basico";
+  const precoCuidado = ehBasico ? 10 : 30;
+  const itemCuidado = { id: "cuidado", nome: "Cuidado mensal", beneficio: ehBasico ? "Domínio, hospedagem e segurança pra loja ficar no ar, pronta pra receber pedido todo dia." : "Loja sempre no ar e pronta pra vender: backup, atualização, suporte e ajustes todo mês, sem perder tempo com parte técnica.", preco: precoCuidado, icon: "🦊" };
+  const modulosOrdenados = ehBasico
+    ? [...MODULOS].sort((a, b) => Number(ALUGAVEIS_BASICO.includes(b.id)) - Number(ALUGAVEIS_BASICO.includes(a.id)))
+    : MODULOS;
 
   return (
     <div className="min-w-0 max-w-full overflow-x-clip">
@@ -1052,50 +1071,73 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
             <p className="text-xs sm:text-sm" style={{ color: "#fdba74" }}>Funções novas pra vender mais, recuperar cliente e crescer — num lugar só.</p>
           </div>
         </div>
+        {/* Básico: cuidado R$10 já vem na contratação (decisão do Guilherme
+            29/12/2026) — sem card de ativação aqui. */}
+        {!ehBasico && (
         <div className="mt-5 rounded-2xl bg-white/[.06] border border-white/10 p-4 sm:p-5">
           <p className="text-xs font-extrabold uppercase tracking-wide" style={{ color: "#fdba74" }}>⭐ Item principal — o que mantém a loja vendendo</p>
           <h3 className="text-2xl font-extrabold mt-1">
-            Cuidado mensal — {plano === "premium" ? "incluso no Premium" : "R$ 30/mês"}
+            Cuidado mensal — {plano === "premium" ? "incluso no Premium" : `R$ ${precoCuidado}/mês`}
             {cuidadoAtivo ? <span style={{ color: "#22c55e" }}> ✓ Ativo</span> : null}
           </h3>
           <p className="text-sm text-white/80 mt-1">
             {plano === "premium"
               ? "No Premium o cuidado já vem junto do plano: loja sempre no ar, atualizada e com acompanhamento mais próximo pra crescer sem travar."
-              : "Loja fora do ar não vende. Backup, atualização, suporte e ajustes todo mês pra loja ficar sempre pronta pra receber pedido — sem vocês perderem tempo com parte técnica. Sem mensalidade obrigatória: ativa quem quer crescer sem travar."}
+              : ehBasico
+                ? "É o que mantém a loja no ar: domínio, hospedagem e segurança pra receber pedido todo dia, sem cair e sem vocês se preocuparem com parte técnica. Sem mensalidade obrigatória: ativa quem quer a loja sempre pronta pra vender."
+                : "Loja fora do ar não vende. Backup, atualização, suporte e ajustes todo mês pra loja ficar sempre pronta pra receber pedido — sem vocês perderem tempo com parte técnica. Sem mensalidade obrigatória: ativa quem quer crescer sem travar."}
           </p>
           {!cuidadoAtivo && plano !== "premium" && (
-            <button onClick={() => setCheckout({ id: "cuidado", nome: "Cuidado mensal", beneficio: "Loja sempre no ar e pronta pra vender: backup, atualização, suporte e ajustes todo mês, sem perder tempo com parte técnica.", preco: 30, icon: "🦊" })}
+            <button onClick={() => setCheckout(itemCuidado)}
               className="mm-ativar mt-4 inline-block rounded-2xl px-6 py-3.5 text-base font-extrabold text-white">
               Ativar o cuidado agora
             </button>
           )}
         </div>
+        )}
       </div>
+
+      {ehBasico && (
+        <button onClick={() => setPlanos(true)} className="mm-leve w-full text-left rounded-3xl p-5 sm:p-6 mb-4 text-white border-[3px]" style={{ background: "linear-gradient(135deg,#1a0d00,#111 60%)", borderColor: "#ff6a00" }}>
+          <span className="mm-novo inline-block rounded-full px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white">🔥 O caminho de quem cresce</span>
+          <span className="block text-2xl sm:text-3xl font-extrabold leading-tight mt-3">TENHA TUDO. Num só plano. 👉</span>
+          <span className="block text-sm text-white/85 mt-2 font-semibold">Relatório, clientes sumidos, fidelidade e TODAS as funções trabalhando juntas pela loja — sem alugar peça por peça, sem ficar pra trás. Clica e vê tudo que o Intermediário entrega.</span>
+          <span className="mm-ativar inline-block mt-4 rounded-2xl px-6 py-3.5 text-base font-extrabold text-white">Ver tudo que tem no Intermediário 👉</span>
+        </button>
+      )}
 
       <p className="text-sm text-[#7a6a63] mb-3">
         {incluso
           ? "Funções novas — e no plano de vocês já vêm inclusas. É só usar pra vender mais."
-          : "Funções novas no painel 🔥 No Básico, cada módulo é alugado por mês: ativem só o que faz a loja vender mais agora, aqui mesmo — sem burocracia e sem ficar pra trás."}
+          : "🔥 As mais compradas no Básico: ativem aqui mesmo, sem burocracia. O resto vem trancado — é o cérebro do negócio, e mora no Intermediário."}
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 pt-2 min-w-0">
-        {MODULOS.map((m, i) => {
+        {modulosOrdenados.map((m, i) => {
           const ativo = m.id in ativos;
           const ativoAte = ativos[m.id];
+          const trancado = ehBasico && !ALUGAVEIS_BASICO.includes(m.id) && !ativo;
           return (
-            <div key={m.id} className="mm-card relative rounded-3xl border-2 bg-white p-4 sm:p-5 min-w-0 flex flex-col shadow-sm" style={{ borderColor: ativo ? "rgba(34,197,94,.55)" : "rgba(255,106,0,.45)", animationDelay: `${i * 70}ms` }}>
-              {m.emBreve ? (
-                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#57534e" }}>Em breve</span>
+            <div key={m.id} onClick={trancado ? () => setPlanos(true) : undefined} role={trancado ? "button" : undefined} className={`mm-card relative rounded-3xl border-2 bg-white p-4 sm:p-5 min-w-0 flex flex-col shadow-sm ${trancado ? "mm-card-trancado cursor-pointer" : ""}`} style={{ borderColor: ativo ? "rgba(34,197,94,.55)" : trancado ? "#7c3aed" : "rgba(255,106,0,.45)", animationDelay: `${i * 70}ms`, background: trancado ? "linear-gradient(160deg,#f5f3ff,#fff 55%)" : undefined }}>
+              {trancado ? (
+                <span className="mm-intermediario absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">🔒 No Intermediário</span>
               ) : ativo ? (
                 <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#16a34a" }}>✓ Ativo</span>
-              ) : (
-                <span className="mm-novo absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">🔥 Novo</span>
-              )}
-              <p className="mm-icone text-3xl w-12 h-12 grid place-items-center rounded-2xl" style={{ background: "rgba(255,106,0,.12)" }}>{m.icon}</p>
+              ) : ehBasico ? (
+                <span className="mm-novo absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">🔥 Mais compradas</span>
+              ) : m.emBreve ? (
+                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#57534e" }}>Em breve</span>
+              ) : null}
+              <p className="mm-icone text-3xl w-12 h-12 grid place-items-center rounded-2xl" style={{ background: trancado ? "rgba(124,58,237,.14)" : "rgba(255,106,0,.12)" }}>{m.icon}</p>
               <h3 className="font-extrabold text-[#3f3530] mt-3 leading-snug text-base">{m.nome}</h3>
               <p className="text-sm text-[#7a6a63] mt-1 flex-1">{m.beneficio}</p>
               <div className="flex items-center justify-between gap-2 mt-4 min-w-0">
-                {m.emBreve ? (
+                {trancado ? (
+                  <>
+                    <span className="text-sm font-extrabold" style={{ color: "#7c3aed" }}>🔒 Só no Intermediário{m.emBreve ? " · em breve" : ""}</span>
+                    <span className="mm-desbloquear shrink-0 rounded-xl px-4 py-2.5 text-sm font-extrabold text-white">Desbloquear 👉</span>
+                  </>
+                ) : m.emBreve ? (
                   <>
                     <span className="font-extrabold text-lg text-[#a89a92] whitespace-nowrap">+R$ {m.preco}<span className="text-xs">/mês</span></span>
                     <WhatsIcon msg={`Oi! Quero saber quando o módulo ${m.nome} lançar no Máximo Menu pra minha loja${store.name ? ` ${store.name}` : ""}.`} />
@@ -1114,7 +1156,9 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
                   </>
                 )}
               </div>
-              {!m.emBreve && (
+              {trancado ? (
+                <p className="text-[11px] mt-2 font-bold" style={{ color: "#7c3aed" }}>Função parada na loja — libera tudo de uma vez no Intermediário</p>
+              ) : !m.emBreve && (
                 <p className="text-[11px] mt-2 font-bold" style={{ color: ativo || incluso ? "#16a34a" : "#ff6a00" }}>
                   {ativo
                     ? ativoAte
@@ -1133,10 +1177,10 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
       {!incluso && (
         <div className="rounded-3xl p-5 mt-4 text-white" style={{ background: "#111" }}>
           <p className="font-extrabold text-lg leading-snug">
-            Querem tudo isso trabalhando pela loja? Alugando peça por peça são R$ {soma}/mês. No Intermediário já vem tudo incluso.
+            TENHA TUDO num só plano — sem alugar peça por peça.
           </p>
           <p className="text-sm text-white/80 mt-1">
-            Quem aluga 4 ou 5 módulos já paga quase o plano inteiro — e continua sem o resto. Subir de plano entrega tudo de uma vez pra crescer sem limite.
+            No Intermediário vem tudo, tudo, tudo: relatório, clientes sumidos, fidelidade, cupom, temática, artes e o resto trabalhando junto pra loja crescer sem limite.
           </p>
           <button onClick={() => setPlanos(true)}
             className="mm-ativar mt-4 inline-block rounded-2xl px-6 py-3.5 text-base font-extrabold text-white">
@@ -1148,10 +1192,10 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
       <UpsellPopup card={popupCard}
         onClose={() => { if (popupCard) registrarEvento(popupCard.theme, "dispensou", popupCard.sinal); setPopupCard(null); }}
         onAtivar={() => { if (!popupCard) return; registrarEvento(popupCard.theme, "clicou", popupCard.sinal);
-          const item = popupCard.itemId === "cuidado"
-            ? { id: "cuidado", nome: "Cuidado mensal", beneficio: "Loja sempre no ar e pronta pra vender: backup, atualização, suporte e ajustes todo mês.", preco: 30, icon: "🦊" }
-            : MODULOS.find((x) => x.id === popupCard.itemId);
-          setPopupCard(null); if (item) setCheckout(item); }} />
+          const item = popupCard.itemId === "cuidado" ? itemCuidado : MODULOS.find((x) => x.id === popupCard.itemId);
+          setPopupCard(null);
+          if (ehBasico && popupCard.itemId !== "cuidado" && !ALUGAVEIS_BASICO.includes(popupCard.itemId)) setPlanos(true);
+          else if (item) setCheckout(item); }} />
       {planos && <PlanosModal storeName={store.name} onClose={() => setPlanos(false)} onEscolher={(planoEscolhido) => { setPlanos(false); setCheckout(planoEscolhido); }} />}
       {checkout && (
         <Checkout

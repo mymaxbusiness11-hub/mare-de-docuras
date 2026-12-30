@@ -5,22 +5,45 @@ import { supabase } from "./lib/supabase";
 // Aba "Máximo Menu" (28/12/2026): vitrine de módulos dentro do painel.
 // Modelo: vende uma vez, sem mensalidade obrigatória; o painel é o upsell.
 // Básico aluga módulos por mês; Intermediário já inclui; Premium inclui/sobe.
-// Fase A no real (29/12/2026 18:07, decisão do Guilherme após aviso de que
-// ainda não cobra): checkout com catálogo no servidor + pedido pendente
-// gravado, sem pagamento ainda (Pix = Fase B). WhatsApp segue como reserva.
+// Checkout de verdade na mesma tela (29/12/2026, correção do Guilherme após
+// testar no real): confirmar o pedido abre a etapa de pagamento (Pix ou
+// cartão via função modulo-checkout) e a função acende na confirmação.
+// WhatsApp é só um ícone pequeno de reserva — nada de texto em destaque.
 // Chatbot e agendamento NÃO entram (decisão do Guilherme).
 //
 // Estado real de cada módulo no sistema hoje (relatório interno):
 // - relatorio, sumidos, cupom, fidelidade: existem no painel Intermediário.
 // - tematica, artes: existem via cuidado (loja sazonal / artes do mês).
 // - carrinho, avaliacao, taxa-distancia: ainda NÃO funcionais de ponta a
-//   ponta — na tela entram só como ativação via WhatsApp, sem promessa de
-//   funcionamento imediato.
+//   ponta — na tela entram só como "Em breve", sem checkout e sem promessa.
 // Controle manual central de pop-ups (compor/mirar/agendar/medir): apenas
 // desenhado/documentado nesta etapa, sem backend novo de campanha.
 
 const WHATS = "5521972347730";
 const wa = (msg: string) => `https://wa.me/${WHATS}?text=${encodeURIComponent(msg)}`;
+
+// WhatsApp só como ícone pequeno clicável (correção do Guilherme,
+// 29/12/2026): sem chamada de texto em destaque.
+function WhatsIcon({ msg, className = "" }: { msg: string; className?: string }) {
+  return (
+    <a
+      href={wa(msg)}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Falar no WhatsApp"
+      title="Falar no WhatsApp"
+      className={`mm-wa shrink-0 inline-grid place-items-center h-9 w-9 rounded-full ${className}`}
+      style={{ background: "#25d366", boxShadow: "0 6px 16px -6px rgba(37,211,102,.8)" }}
+    >
+      <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+        <path fill="#fff" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5.1-1.3A10 10 0 1 0 12 2z" />
+        <g transform="translate(5.2 5.2) scale(0.57)">
+          <path fill="#25d366" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z" />
+        </g>
+      </svg>
+    </a>
+  );
+}
 
 type Modulo = { id: string; icon: string; nome: string; beneficio: string; preco: number; emBreve?: boolean };
 // Copy (correção do Guilherme, 28/12/2026): benefício na frente, linguagem
@@ -56,21 +79,26 @@ const MM_CSS = `
 .mm-topo{animation:mm-entra .5s cubic-bezier(.22,1,.36,1) both}
 .mm-leve{position:relative;animation:mm-leve-pulso 2s ease-in-out infinite}
 @keyframes mm-leve-pulso{0%,100%{box-shadow:0 0 0 0 rgba(255,106,0,.55),0 12px 30px -10px rgba(255,90,0,.8)}50%{box-shadow:0 0 0 8px rgba(255,106,0,0),0 16px 36px -10px rgba(255,90,0,.95)}}
-@media (prefers-reduced-motion: reduce){.mm-ativar,.mm-ativar::after,.mm-card,.mm-novo,.mm-topo,.mm-leve{animation:none!important;transition:none!important}.mm-card:hover,.mm-ativar:hover{transform:none}}
+.mm-wa{transition:transform .18s ease,filter .18s ease}
+.mm-wa:hover{transform:scale(1.1);filter:brightness(1.07)}
+.mm-girar{animation:mm-girar 1s linear infinite}
+@keyframes mm-girar{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.mm-ativar,.mm-ativar::after,.mm-card,.mm-novo,.mm-topo,.mm-leve,.mm-wa,.mm-girar{animation:none!important;transition:none!important}.mm-card:hover,.mm-ativar:hover,.mm-wa:hover{transform:none}}
 `;
 
 
-// Checkout próprio Máximo Menu — Fase A (29/12/2026; no real desde 18:07
-// por decisão do Guilherme): catálogo de preços NO SERVIDOR + pedido de
-// ativação PENDENTE gravado com idempotência. A tela manda só as chaves dos
-// itens; o preço exibido e o total gravado vêm da cotação do servidor
-// (quote_activation / create_activation_order). Sem Pix ainda (Fase B) e
-// sem fingir pagamento: pedido pendente não acende função e nada é cobrado.
-// WhatsApp continua como reserva em toda tela do checkout.
+// Checkout próprio Máximo Menu — pagamento de verdade na mesma tela
+// (29/12/2026): catálogo de preços NO SERVIDOR (quote_activation), pedido
+// gravado com idempotência (create_activation_order) e, ao confirmar, a
+// etapa de pagamento abre no mesmo modal: Pix (QR + copia-e-cola +
+// confirmação automática por polling) ou cartão (CardForm do
+// MercadoPago.js, mesmo padrão do App.tsx) via função modulo-checkout,
+// sempre com o JWT da sessão. A tela manda só as chaves dos itens; preço
+// exibido e total cobrado vêm do servidor.
 // Upsell inteligente por sentido (mapa do Guilherme, 28/12/2026):
 // relatório↔sumidos, fidelidade/cupom/artes→temática, avaliação↔carrinho.
-// Carrinho/avaliação/taxa-distância estão FORA do checkout (em breve,
-// ativação manual) — por isso nenhum upsell aponta pra eles aqui.
+// Carrinho/avaliação/taxa-distância estão FORA do checkout (em breve) —
+// por isso nenhum upsell aponta pra eles aqui.
 const UPSELL: Record<string, string> = { relatorio: "sumidos", sumidos: "relatorio", tematica: "artes", artes: "tematica", cupom: "tematica", fidelidade: "tematica", cuidado: "sumidos", "plano-intermediario": "cuidado" };
 const UPSELL_MOTIVO: Record<string, string> = {
   relatorio: "Viu no relatório quem parou de comprar? Chama de volta na hora, sem gastar com anúncio.",
@@ -85,20 +113,154 @@ const UPSELL_MOTIVO: Record<string, string> = {
 type ItemCheckout = { id: string; nome: string; beneficio: string; preco: number; icon: string; periodo?: string; detalhePreco?: string };
 type ItemServidor = { key: string; kind: string; name: string; price_cents: number; period: string };
 type PedidoServidor = { order_id: string; store_id: string; status: string; total_cents: number; price_corrected: boolean; created: boolean; items: ItemServidor[] };
+type PixGerado = { qr_code: string; qr_code_base64: string; expires_at: string | null; provider_ref?: string };
 const brlCents = (cents: number) => `R$ ${(cents / 100).toFixed(2).replace(".", ",")}`;
 
-function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemCheckout; storeId: string; storeName?: string; onClose: () => void; onPedido: (pedido: PedidoServidor) => void }) {
+// Status que o servidor pode devolver (PT do pedido / EN do Mercado Pago).
+const STATUS_CONFIRMADO = ["confirmada", "confirmado", "approved", "aprovado", "paid", "pago", "ativa", "ativo", "active", "completed", "concluida", "concluído"];
+const STATUS_PENDENTE = ["pendente", "pending", "in_process", "in_mediation", "aguardando", "processando"];
+const STATUS_ENCERRADO = ["recusada", "recusado", "rejected", "cancelada", "cancelado", "cancelled", "canceled", "expirada", "expirado", "expired", "failed", "falhou"];
+const normStatus = (s: unknown) => String(s ?? "").trim().toLowerCase();
+
+// Headers das chamadas GET à função modulo-checkout: apikey pública +
+// Authorization com o JWT da sessão logada.
+async function headersSessao(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return {
+    apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function corpoErroInvoke(error: unknown): Promise<Record<string, unknown> | null> {
+  try {
+    const ctx = (error as { context?: Response } | null)?.context;
+    if (ctx) {
+      return await (typeof ctx.clone === "function" ? ctx.clone() : ctx).json().catch(() => null);
+    }
+  } catch { /* sem corpo legível */ }
+  return null;
+}
+
+async function mensagemErroInvoke(error: unknown, fallback: string): Promise<string> {
+  const corpo = await corpoErroInvoke(error);
+  const msg = corpo?.error ?? corpo?.message;
+  if (typeof msg === "string" && msg.trim()) return msg;
+  return fallback;
+}
+
+// --- Cartão dentro da tela (mesmo padrão do App.tsx) ---
+// CardForm do MercadoPago.js tokeniza no navegador com a public key;
+// o número do cartão nunca passa pelo nosso servidor.
+type CardFormData = {
+  token?: string;
+  paymentMethodId?: string;
+  paymentTypeId?: string;
+  issuerId?: string;
+  identificationType?: string;
+  identificationNumber?: string;
+  installments?: string | number;
+};
+type MercadoPagoCardForm = {
+  getCardFormData: () => CardFormData;
+  createCardToken?: () => Promise<{ id?: string }>;
+  unmount?: () => void;
+};
+type MercadoPagoCtor = new (
+  publicKey: string,
+  options?: { locale?: string }
+) => { cardForm: (config: Record<string, unknown>) => MercadoPagoCardForm };
+
+let mercadoPagoSdkPromise: Promise<void> | null = null;
+function loadMercadoPagoSdk(): Promise<void> {
+  if ((window as unknown as { MercadoPago?: MercadoPagoCtor }).MercadoPago) return Promise.resolve();
+  if (!mercadoPagoSdkPromise) {
+    mercadoPagoSdkPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://sdk.mercadopago.com/js/v2";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Não foi possível carregar o pagamento seguro."));
+      document.head.appendChild(script);
+    });
+  }
+  return mercadoPagoSdkPromise;
+}
+
+// Motivos de recusa do Mercado Pago em português claro (mapa do App.tsx).
+function cardRejectionMessage(statusDetail: string): string {
+  const messages: Record<string, string> = {
+    cc_rejected_insufficient_amount: "Saldo ou limite insuficiente neste cartão.",
+    cc_rejected_bad_filled_card_number: "Confira o número do cartão e tente de novo.",
+    cc_rejected_bad_filled_date: "Confira a validade do cartão e tente de novo.",
+    cc_rejected_bad_filled_security_code: "Confira o código de segurança (CVV) e tente de novo.",
+    cc_rejected_bad_filled_other: "Confira os dados do cartão e tente de novo.",
+    cc_rejected_card_disabled: "Este cartão está bloqueado. Ligue para o banco ou use outro cartão.",
+    cc_rejected_card_error: "Não conseguimos validar este cartão. Tente outro ou pague com Pix.",
+    cc_rejected_duplicated_payment: "Este pagamento já foi feito. Confira antes de tentar de novo.",
+    cc_rejected_high_risk: "O banco recusou por segurança. Tente outro cartão ou pague com Pix.",
+    cc_rejected_invalid_installments: "Pagamento à vista não aceito neste cartão. Tente outro cartão ou pague com Pix.",
+    cc_rejected_max_attempts: "Muitas tentativas neste cartão. Aguarde um pouco ou pague com Pix.",
+    cc_rejected_other_reason: "O banco recusou o pagamento. Tente outro cartão ou pague com Pix.",
+    invalid_card_data: "Dados do cartão inválidos ou expirados. Confira e tente de novo.",
+  };
+  return messages[statusDetail] || "O pagamento não foi aprovado. Tente outro cartão ou pague com Pix.";
+}
+
+function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
+  item: ItemCheckout;
+  storeId: string;
+  storeName?: string;
+  ativos: Record<string, string | null>;
+  onClose: () => void;
+  onAtivado: () => void;
+}) {
   const [comUpsell, setComUpsell] = useState(false);
   const [precos, setPrecos] = useState<Record<string, ItemServidor> | null>(null);
   const [erroCotacao, setErroCotacao] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
   const [pedido, setPedido] = useState<PedidoServidor | null>(null);
+  const [etapa, setEtapa] = useState<"resumo" | "pagamento" | "sucesso">("resumo");
+  const [metodo, setMetodo] = useState<"pix" | "card" | null>(null);
+  const [email, setEmail] = useState("");
+  // Pix
+  const [pix, setPix] = useState<PixGerado | null>(null);
+  const [gerandoPix, setGerandoPix] = useState(false);
+  const [pixErro, setPixErro] = useState("");
+  const [copiado, setCopiado] = useState(false);
+  const [restanteSeg, setRestanteSeg] = useState<number | null>(null);
+  // Cartão
+  const [publicKey, setPublicKey] = useState("");
+  const [carregandoConfig, setCarregandoConfig] = useState(false);
+  const [cardConfigErro, setCardConfigErro] = useState("");
+  const [tipoCartao, setTipoCartao] = useState<"credit_card" | "debit_card">("credit_card");
+  const [salvarCartao, setSalvarCartao] = useState(false);
+  const [pagandoCartao, setPagandoCartao] = useState(false);
+  const [cardMsg, setCardMsg] = useState<{ tipo: "erro" | "pendente"; texto: string } | null>(null);
+  const [cartaoSalvo, setCartaoSalvo] = useState(false);
+
   const chavesRef = useRef<Record<string, string>>({});
-  const upsell = MODULOS.find((m) => m.id === UPSELL[item.id]) ?? (UPSELL[item.id] === "cuidado" ? { id: "cuidado", icon: "🦊", nome: "Cuidado mensal", beneficio: "Loja sempre no ar: backup, atualização, suporte e ajustes todo mês.", preco: 30 } : undefined);
+  const pollingRef = useRef<number | null>(null);
+  const sucessoRef = useRef(false);
+  const tentouPixRef = useRef(false);
+  const tentouConfigRef = useRef(false);
+  const cardFormRef = useRef<MercadoPagoCardForm | null>(null);
+  const cardSubmitRef = useRef<(event: Event) => void>(() => {});
+
+  const upsellBruto = MODULOS.find((m) => m.id === UPSELL[item.id]) ?? (UPSELL[item.id] === "cuidado" ? { id: "cuidado", icon: "🦊", nome: "Cuidado mensal", beneficio: "Loja sempre no ar: backup, atualização, suporte e ajustes todo mês.", preco: 30 } : undefined);
+  // Upsell leve, mas nunca oferece o que já está ativo na loja.
+  const upsell = upsellBruto && !(upsellBruto.id in ativos) ? upsellBruto : undefined;
   const selecionados = [item.id, ...(comUpsell && upsell ? [upsell.id] : [])];
   // Total só existe com preço do servidor; sem cotação, nada de confirmar.
   const totalCents = precos ? selecionados.reduce((soma, k) => soma + (precos[k]?.price_cents ?? 0), 0) : null;
+  const totalPagamento = pedido?.total_cents ?? totalCents ?? 0;
+  // Salvar cartão/renovar só faz sentido com item mensal na seleção.
+  const temMensal = pedido
+    ? pedido.items.some((i) => i.period === "mensal")
+    : selecionados.some((k) => precos?.[k]?.period === "mensal");
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   useEffect(() => {
     let vivo = true;
@@ -106,7 +268,7 @@ function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemC
     supabase.rpc("quote_activation", { p_item_keys: chaves }).then(({ data, error }) => {
       if (!vivo) return;
       if (error || !data) {
-        setErroCotacao("Não consegui buscar o preço no servidor agora. Nada foi cobrado — chama no WhatsApp que a gente ativa por lá.");
+        setErroCotacao("Não consegui buscar o preço no servidor agora. Nada foi cobrado — tenta de novo em instantes.");
         return;
       }
       const mapa: Record<string, ItemServidor> = {};
@@ -117,11 +279,61 @@ function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
+  // E-mail do pagador: o da sessão logada (editável na etapa de pagamento).
+  useEffect(() => {
+    let vivo = true;
+    supabase.auth.getUser().then(({ data }) => {
+      if (vivo && data.user?.email) setEmail((atual) => atual || data.user!.email!);
+    }).catch(() => { /* sem sessão legível: a pessoa digita o e-mail */ });
+    return () => { vivo = false; };
+  }, []);
+
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
+
+  // Polling de confirmação: para ao fechar/desmontar e no sucesso.
+  useEffect(() => () => {
+    if (pollingRef.current !== null) window.clearInterval(pollingRef.current);
+  }, []);
+
+  const pararPolling = () => {
+    if (pollingRef.current !== null) {
+      window.clearInterval(pollingRef.current);
+      pollingRef.current = null;
+    }
+  };
+
+  const sucesso = () => {
+    if (sucessoRef.current) return;
+    sucessoRef.current = true;
+    pararPolling();
+    setEtapa("sucesso");
+    onAtivado();
+  };
+
+  const iniciarPolling = (orderId: string) => {
+    pararPolling();
+    const checar = async () => {
+      try {
+        const resp = await fetch(
+          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/modulo-checkout?order_id=${encodeURIComponent(orderId)}`,
+          { headers: await headersSessao() }
+        );
+        const data = await resp.json().catch(() => null);
+        const status = normStatus(data?.status ?? data?.order_status ?? data?.payment_status);
+        if (STATUS_CONFIRMADO.includes(status)) sucesso();
+        else if (STATUS_ENCERRADO.includes(status)) {
+          pararPolling();
+          setPixErro("Esse pagamento não foi confirmado (recusado ou expirado). Gera um novo Pix ou paga com cartão — nada foi cobrado.");
+          setCardMsg({ tipo: "erro", texto: "Esse pagamento não foi confirmado. Tenta de novo ou paga com Pix — nada foi cobrado." });
+        }
+      } catch { /* rede oscilou: a próxima checagem tenta de novo */ }
+    };
+    pollingRef.current = window.setInterval(checar, 4000);
+  };
 
   const confirmar = async () => {
     if (enviando || totalCents === null) return;
@@ -142,13 +354,249 @@ function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemC
     });
     setEnviando(false);
     if (error || !data) {
-      setErro(error?.message ? `O servidor recusou: ${error.message}` : "Não consegui gravar o pedido agora. Nada foi cobrado — tenta de novo ou chama no WhatsApp.");
+      setErro(error?.message ? `O servidor recusou: ${error.message}` : "Não consegui gravar o pedido agora. Nada foi cobrado — tenta de novo em instantes.");
       return;
     }
     const gravado = data as PedidoServidor;
     setPedido(gravado);
-    onPedido(gravado);
+    // Pedido que já estava confirmado (retry depois de pagar): sucesso direto.
+    if (STATUS_CONFIRMADO.includes(normStatus(gravado.status))) sucesso();
+    else setEtapa("pagamento");
   };
+
+  const gerarPix = async () => {
+    if (!pedido || gerandoPix) return;
+    if (!emailOk) {
+      setPixErro("Confere o e-mail do pagador aí em cima pra gerar o Pix.");
+      return;
+    }
+    setGerandoPix(true);
+    setPixErro("");
+    setCopiado(false);
+    // Instabilidade transitória não vira erro final na primeira falha
+    // (29/12 no teste: Artes não gerou, o seguinte gerou): até 3
+    // tentativas, dizendo na tela que está tentando de novo. O servidor
+    // também repete por dentro e devolve o mesmo QR se já existir.
+    let data: { qr_code?: string; qr_code_base64?: string; expires_at?: string; provider_ref?: string; status?: string } | null = null;
+    let error: unknown = null;
+    for (let tentativa = 1; tentativa <= 3; tentativa++) {
+      const resultado = await supabase.functions.invoke("modulo-checkout", {
+        body: { order_id: pedido.order_id, method: "pix", payer_email: email.trim() },
+      });
+      data = resultado.data;
+      error = resultado.error;
+      // Já pago (ex.: sandbox aprovou na hora, ou Pix anterior pagou):
+      // sucesso, nunca "não gerou".
+      if (!error && STATUS_CONFIRMADO.includes(normStatus(data?.status))) {
+        setGerandoPix(false);
+        sucesso();
+        return;
+      }
+      if (!error && data?.qr_code) break;
+      if (error) {
+        const corpo = await corpoErroInvoke(error);
+        if (corpo?.code === "already_paid" || STATUS_CONFIRMADO.includes(normStatus(corpo?.status))) {
+          setGerandoPix(false);
+          sucesso();
+          return;
+        }
+      }
+      if (tentativa < 3) {
+        setPixErro(`Instabilidade ao gerar o Pix — tentando de novo (${tentativa + 1}/3)… nada foi cobrado.`);
+        await new Promise((resolve) => window.setTimeout(resolve, tentativa * 1500));
+      }
+    }
+    setGerandoPix(false);
+    if (error || !data?.qr_code) {
+      setPixErro(await mensagemErroInvoke(error, "Não consegui gerar o Pix agora. Nada foi cobrado — tenta de novo ou paga com cartão."));
+      return;
+    }
+    setPixErro("");
+    setPix({
+      qr_code: String(data.qr_code),
+      qr_code_base64: String(data.qr_code_base64 ?? ""),
+      expires_at: data.expires_at ? String(data.expires_at) : null,
+      provider_ref: data.provider_ref ? String(data.provider_ref) : undefined,
+    });
+    iniciarPolling(pedido.order_id);
+  };
+
+  // Escolheu Pix: gera o QR na hora (se o e-mail já estiver válido).
+  useEffect(() => {
+    if (etapa !== "pagamento" || metodo !== "pix" || !pedido || pix || gerandoPix || tentouPixRef.current) return;
+    if (!emailOk) return;
+    tentouPixRef.current = true;
+    void gerarPix();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [etapa, metodo, pedido, pix, gerandoPix, emailOk]);
+
+  // Contagem regressiva da expiração do QR.
+  useEffect(() => {
+    if (!pix?.expires_at) {
+      setRestanteSeg(null);
+      return;
+    }
+    const fim = new Date(pix.expires_at).getTime();
+    if (Number.isNaN(fim)) {
+      setRestanteSeg(null);
+      return;
+    }
+    const tick = () => setRestanteSeg(Math.max(0, Math.round((fim - Date.now()) / 1000)));
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [pix?.expires_at]);
+
+  const copiarPix = async () => {
+    if (!pix) return;
+    try {
+      await navigator.clipboard.writeText(pix.qr_code);
+      setCopiado(true);
+      window.setTimeout(() => setCopiado(false), 2500);
+    } catch {
+      const campo = document.getElementById("mm-pix-copia") as HTMLInputElement | null;
+      campo?.select();
+      document.execCommand?.("copy");
+      setCopiado(true);
+      window.setTimeout(() => setCopiado(false), 2500);
+    }
+  };
+
+  // Escolheu cartão: busca a public key na função (GET ?config=1).
+  useEffect(() => {
+    if (etapa !== "pagamento" || metodo !== "card" || publicKey || carregandoConfig || tentouConfigRef.current) return;
+    tentouConfigRef.current = true;
+    setCarregandoConfig(true);
+    setCardConfigErro("");
+    (async () => {
+      try {
+        const resp = await fetch(
+          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/modulo-checkout?config=1`,
+          { headers: await headersSessao() }
+        );
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data?.public_key) throw new Error("sem public_key");
+        setPublicKey(String(data.public_key));
+      } catch {
+        setCardConfigErro("Pagamento com cartão indisponível agora. Você pode pagar com Pix.");
+      } finally {
+        setCarregandoConfig(false);
+      }
+    })();
+  }, [etapa, metodo, publicKey, carregandoConfig, cardConfigErro]);
+
+  // Monta o CardForm (campos seguros do Mercado Pago), ids próprios pra
+  // não colidir com o form-checkout da loja no App.tsx.
+  useEffect(() => {
+    if (etapa !== "pagamento" || metodo !== "card" || !publicKey || !pedido) return;
+    let cancelled = false;
+    let form: MercadoPagoCardForm | null = null;
+    loadMercadoPagoSdk()
+      .then(() => {
+        const MercadoPago = (window as unknown as { MercadoPago?: MercadoPagoCtor }).MercadoPago;
+        if (cancelled || !MercadoPago) return;
+        const mp = new MercadoPago(publicKey, { locale: "pt-BR" });
+        form = mp.cardForm({
+          amount: (totalPagamento / 100).toFixed(2),
+          iframe: true,
+          form: {
+            id: "mm-form-checkout",
+            cardNumber: { id: "mm-form-checkout__cardNumber", placeholder: "Número do cartão" },
+            expirationDate: { id: "mm-form-checkout__expirationDate", placeholder: "MM/AA" },
+            securityCode: { id: "mm-form-checkout__securityCode", placeholder: "CVV" },
+            cardholderName: { id: "mm-form-checkout__cardholderName", placeholder: "Nome impresso no cartão" },
+            issuer: { id: "mm-form-checkout__issuer" },
+            installments: { id: "mm-form-checkout__installments" },
+            identificationType: { id: "mm-form-checkout__identificationType" },
+            identificationNumber: { id: "mm-form-checkout__identificationNumber", placeholder: "CPF do titular" },
+            // Nó oculto exigido pelo CardForm; o e-mail visível/editável
+            // fica no topo da etapa de pagamento.
+            cardholderEmail: { id: "mm-form-checkout__cardholderEmail" },
+          },
+          callbacks: {
+            onFormMounted: (error: unknown) => {
+              if (error && !cancelled) {
+                setCardConfigErro("Não conseguimos abrir o formulário seguro do cartão. Você pode pagar com Pix.");
+              }
+            },
+            onSubmit: (event: Event) => cardSubmitRef.current(event),
+          },
+        });
+        cardFormRef.current = form;
+      })
+      .catch(() => {
+        if (!cancelled) setCardConfigErro("Não foi possível carregar o pagamento seguro. Você pode pagar com Pix.");
+      });
+    return () => {
+      cancelled = true;
+      form?.unmount?.();
+      if (cardFormRef.current === form) cardFormRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [etapa, metodo, publicKey, pedido?.order_id]);
+
+  // Submit do CardForm: o cartão já foi tokenizado pelo Mercado Pago.
+  const handleCardSubmit = async (event: Event) => {
+    event.preventDefault();
+    if (pagandoCartao || !cardFormRef.current || !pedido) return;
+    if (!emailOk) {
+      setCardMsg({ tipo: "erro", texto: "Confere o e-mail do pagador aí em cima pra pagar com cartão." });
+      return;
+    }
+    const data = cardFormRef.current.getCardFormData();
+    if (!data.token || !data.paymentMethodId) {
+      setCardMsg({ tipo: "erro", texto: "Confira os dados do cartão e tente de novo, ou pague com Pix." });
+      return;
+    }
+    setPagandoCartao(true);
+    setCardMsg(null);
+    // Token é de uso único: pra salvar o cartão, gera um segundo token
+    // do mesmo formulário (o primeiro paga, o segundo salva).
+    let saveToken: string | undefined;
+    if (temMensal && salvarCartao && cardFormRef.current.createCardToken) {
+      try {
+        const extra = await cardFormRef.current.createCardToken();
+        if (extra?.id && extra.id !== data.token) saveToken = extra.id;
+      } catch { /* sem segundo token: paga normal, só não salva */ }
+    }
+    const { data: result, error } = await supabase.functions.invoke("modulo-checkout", {
+      body: {
+        order_id: pedido.order_id,
+        method: "card",
+        token: data.token,
+        payment_method_id: data.paymentMethodId,
+        payment_type: data.paymentTypeId === "debit_card" || data.paymentTypeId === "credit_card" ? data.paymentTypeId : tipoCartao,
+        installments: tipoCartao === "debit_card" ? 1 : Math.min(6, Math.max(1, Number(data.installments) || 1)),
+        payer_email: email.trim(),
+        identification_type: data.identificationType || "CPF",
+        identification_number: data.identificationNumber,
+        save_card: temMensal ? salvarCartao : false,
+        save_token: saveToken,
+      },
+    });
+    setPagandoCartao(false);
+    if (error || !result?.status) {
+      setCardMsg({ tipo: "erro", texto: await mensagemErroInvoke(error, "Não conseguimos processar o cartão agora. Tenta de novo ou pague com Pix.") });
+      return;
+    }
+    const status = normStatus(result.status);
+    if (STATUS_CONFIRMADO.includes(status)) {
+      setCartaoSalvo(Boolean(result.saved_card));
+      sucesso();
+      return;
+    }
+    if (STATUS_PENDENTE.includes(status)) {
+      setCardMsg({ tipo: "pendente", texto: "O banco ainda está confirmando o pagamento. Não pague de novo: a confirmação chega sozinha aqui nesta tela." });
+      iniciarPolling(pedido.order_id);
+      return;
+    }
+    setCardMsg({ tipo: "erro", texto: cardRejectionMessage(String(result.status_detail ?? "")) });
+  };
+  cardSubmitRef.current = handleCardSubmit;
+
+  const campoCls = "w-full min-w-0 rounded-xl bg-white text-[#3f3530] px-3.5 py-3 text-sm font-semibold outline-none";
+  const rotuloCls = "mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-white/60";
+  const waMsg = `Oi! Quero ativar ${item.nome} na minha loja${storeName ? ` ${storeName}` : ""} pelo Máximo Menu.`;
 
   return (
     <div className="fixed inset-0 z-[96] grid place-items-center p-3 overflow-y-auto" role="dialog" aria-modal="true" aria-label={`Checkout ${item.nome}`}>
@@ -165,22 +613,194 @@ function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemC
             </div>
             <button onClick={onClose} aria-label="Fechar" className="shrink-0 h-9 w-9 grid place-items-center rounded-full bg-white/10 font-extrabold">✕</button>
           </div>
-          {pedido ? (
+
+          {etapa === "sucesso" ? (
             <div className="text-center py-8">
-              <p className="text-6xl">🧾</p>
-              <h3 className="text-2xl font-extrabold mt-3">Pedido registrado — pendente</h3>
+              <p className="text-6xl">🎉</p>
+              <h3 className="text-2xl font-extrabold mt-3">Função ativada 🎉</h3>
               <p className="text-sm text-white/80 mt-2">
-                {pedido.items.map((i) => i.name).join(" + ")} · <strong>{brlCents(pedido.total_cents)}</strong>
-                {storeName ? ` pra ${storeName}` : ""}. Pedido nº {pedido.order_id.slice(0, 8)}.
+                {pedido ? `${pedido.items.map((i) => i.name).join(" + ")} · ${brlCents(pedido.total_cents)}` : item.nome}
+                {storeName ? ` pra ${storeName}` : ""}. Já está valendo na loja — é só usar pra vender mais.
               </p>
-              <p className="text-sm text-white/70 mt-2">
-                Nada foi cobrado ainda e a função ainda não acendeu: o pedido ficou registrado e a ativação só vale depois da confirmação do pagamento. Chama no WhatsApp pra concluir rapidinho 👇
-              </p>
-              <div className="mt-6 flex flex-col sm:flex-row gap-2 justify-center">
-                <a href={wa(`Oi! Registrei o pedido nº ${pedido.order_id.slice(0, 8)} (${pedido.items.map((i) => i.name).join(" + ")} — ${brlCents(pedido.total_cents)}) na minha loja${storeName ? ` ${storeName}` : ""} pelo Máximo Menu. Quero concluir a ativação.`)} target="_blank" rel="noreferrer" className="mm-ativar rounded-2xl px-8 py-3.5 font-extrabold text-white">Concluir no WhatsApp 👉</a>
-                <button onClick={() => { onClose(); setTimeout(() => document.getElementById("ativacoes")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); }} className="rounded-2xl px-8 py-3.5 font-extrabold bg-white/10 text-white">Ver meus pedidos</button>
+              {cartaoSalvo && (
+                <p className="text-sm text-white/70 mt-2">💳 Cartão salvo: renova automaticamente todo mês, sem precisar pagar na mão. Cancela quando quiser.</p>
+              )}
+              <div className="mt-6 flex items-center justify-center gap-3">
+                <button onClick={onClose} className="mm-ativar rounded-2xl px-8 py-3.5 font-extrabold text-white">Fechar e usar 👉</button>
+                <WhatsIcon msg={waMsg} />
               </div>
             </div>
+          ) : etapa === "pagamento" && pedido ? (
+            <>
+              <h3 className="text-2xl font-extrabold leading-tight mt-5">Pagamento</h3>
+              <p className="mt-1 text-sm text-white/80">
+                {pedido.items.map((i) => i.name).join(" + ")} — <strong style={{ color: "#fdba74" }}>{brlCents(pedido.total_cents)}</strong>
+                {temMensal ? "/mês" : ""}. Paga aqui mesmo e a função acende na hora da confirmação.
+              </p>
+
+              <label className="block mt-5">
+                <span className={rotuloCls}>E-mail do pagador</span>
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" autoComplete="email" className={campoCls} />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3 mt-4">
+                <button
+                  onClick={() => setMetodo("pix")}
+                  aria-pressed={metodo === "pix"}
+                  className="rounded-2xl border-2 p-4 text-left min-w-0"
+                  style={{ borderColor: metodo === "pix" ? "#ff6a00" : "rgba(255,255,255,.16)", background: metodo === "pix" ? "rgba(255,106,0,.18)" : "rgba(255,255,255,.05)" }}
+                >
+                  <span className="text-2xl block">⚡</span>
+                  <span className="font-extrabold block mt-1">Pix</span>
+                  <span className="text-xs text-white/70 font-bold">aprovação na hora</span>
+                </button>
+                <button
+                  onClick={() => setMetodo("card")}
+                  aria-pressed={metodo === "card"}
+                  className="rounded-2xl border-2 p-4 text-left min-w-0"
+                  style={{ borderColor: metodo === "card" ? "#ff6a00" : "rgba(255,255,255,.16)", background: metodo === "card" ? "rgba(255,106,0,.18)" : "rgba(255,255,255,.05)" }}
+                >
+                  <span className="text-2xl block">💳</span>
+                  <span className="font-extrabold block mt-1">Cartão</span>
+                  <span className="text-xs text-white/70 font-bold">crédito ou débito</span>
+                </button>
+              </div>
+
+              {metodo === "pix" && (
+                <div className="mt-4 min-w-0">
+                  {pix ? (
+                    <div className="rounded-2xl bg-white text-[#3f3530] p-4 text-center min-w-0">
+                      {pix.qr_code_base64 ? (
+                        <img
+                          src={pix.qr_code_base64.startsWith("data:") ? pix.qr_code_base64 : `data:image/png;base64,${pix.qr_code_base64}`}
+                          alt="QR Code Pix"
+                          className="mx-auto w-full max-w-[240px] h-auto rounded-xl"
+                        />
+                      ) : (
+                        <p className="text-sm font-bold py-4">Usa o código copia-e-cola aqui embaixo 👇</p>
+                      )}
+                      <p className="text-sm font-extrabold mt-3">{brlCents(pedido.total_cents)} no Pix</p>
+                      {restanteSeg !== null && (
+                        <p className="text-xs font-bold text-[#7a6a63] mt-1">
+                          {restanteSeg > 0
+                            ? `QR válido por ${String(Math.floor(restanteSeg / 60)).padStart(2, "0")}:${String(restanteSeg % 60).padStart(2, "0")}`
+                            : "QR expirado — se já pagou, aguarda a confirmação aqui; senão gera um novo."}
+                        </p>
+                      )}
+                      <div className="flex gap-2 mt-3 min-w-0">
+                        <input id="mm-pix-copia" readOnly value={pix.qr_code} onFocus={(e) => e.target.select()} className="flex-1 min-w-0 rounded-xl border border-[#e7ddd6] bg-[#faf6f2] px-3 py-2.5 text-xs font-semibold text-[#3f3530] outline-none" aria-label="Código Pix copia-e-cola" />
+                        <button onClick={copiarPix} className="mm-ativar shrink-0 rounded-xl px-4 py-2.5 text-sm font-extrabold text-white">
+                          {copiado ? "Copiado ✓" : "Copiar"}
+                        </button>
+                      </div>
+                      <p className="text-xs font-bold text-[#7a6a63] mt-3 flex items-center justify-center gap-2">
+                        <span className="mm-girar inline-block h-3.5 w-3.5 rounded-full border-2 border-[#ff6a00]/30 border-t-[#ff6a00]" aria-hidden="true" />
+                        Aguardando o pagamento… confirma sozinho aqui, sem sair da tela.
+                      </p>
+                      {restanteSeg === 0 && (
+                        <button onClick={() => { tentouPixRef.current = true; setPix(null); void gerarPix(); }} disabled={gerandoPix} className="mt-3 rounded-xl px-5 py-2.5 text-sm font-extrabold border-2 disabled:opacity-50" style={{ borderColor: "#ff6a00", color: "#ff6a00" }}>
+                          {gerandoPix ? "Gerando…" : "Gerar novo QR Code"}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <button onClick={() => { tentouPixRef.current = true; void gerarPix(); }} disabled={gerandoPix} className="mm-ativar w-full rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50">
+                      {gerandoPix ? "Gerando QR Code…" : `Gerar QR Code Pix — ${brlCents(pedido.total_cents)}`}
+                    </button>
+                  )}
+                  {pixErro && <p className="mt-3 rounded-2xl bg-red-500/15 border border-red-400/40 text-red-100 text-sm font-bold p-3">{pixErro}</p>}
+                </div>
+              )}
+
+              {metodo === "card" && (
+                <div className="mt-4 min-w-0">
+                  {cardConfigErro ? (
+                    <div className="rounded-2xl bg-red-500/15 border border-red-400/40 text-red-100 text-sm font-bold p-4">
+                      <p>{cardConfigErro}</p>
+                      <button onClick={() => { tentouConfigRef.current = false; setCardConfigErro(""); setPublicKey(""); }} className="mt-3 rounded-xl px-4 py-2 text-sm font-extrabold bg-white/10 text-white">
+                        Tentar de novo
+                      </button>
+                    </div>
+                  ) : !publicKey || carregandoConfig ? (
+                    <p className="text-sm font-bold text-white/70 text-center py-4 flex items-center justify-center gap-2">
+                      <span className="mm-girar inline-block h-4 w-4 rounded-full border-2 border-white/30 border-t-white" aria-hidden="true" />
+                      Abrindo pagamento seguro…
+                    </p>
+                  ) : (
+                    <form id="mm-form-checkout" className="grid grid-cols-2 gap-3 min-w-0">
+                      <div className="col-span-2 grid grid-cols-2 gap-2">
+                        {(["credit_card", "debit_card"] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setTipoCartao(t)}
+                            aria-pressed={tipoCartao === t}
+                            className="rounded-xl border-2 py-2.5 text-sm font-extrabold"
+                            style={{ borderColor: tipoCartao === t ? "#ff6a00" : "rgba(255,255,255,.16)", background: tipoCartao === t ? "rgba(255,106,0,.18)" : "rgba(255,255,255,.05)", color: "#fff" }}
+                          >
+                            {t === "credit_card" ? "Crédito" : "Débito"}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="col-span-2 block min-w-0">
+                        <span className={rotuloCls}>Número do cartão</span>
+                        <div id="mm-form-checkout__cardNumber" className="input mp-secure-field w-full text-[#3f3530]" style={{ borderColor: "rgba(255,255,255,.35)" }} />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className={rotuloCls}>Validade</span>
+                        <div id="mm-form-checkout__expirationDate" className="input mp-secure-field w-full text-[#3f3530]" style={{ borderColor: "rgba(255,255,255,.35)" }} />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className={rotuloCls}>CVV</span>
+                        <div id="mm-form-checkout__securityCode" className="input mp-secure-field w-full text-[#3f3530]" style={{ borderColor: "rgba(255,255,255,.35)" }} />
+                      </label>
+                      <label className="col-span-2 block min-w-0">
+                        <span className={rotuloCls}>Nome impresso no cartão</span>
+                        <input id="mm-form-checkout__cardholderName" className={campoCls} autoComplete="cc-name" />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className={rotuloCls}>Documento</span>
+                        <select id="mm-form-checkout__identificationType" className={campoCls} />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className={rotuloCls}>CPF do titular</span>
+                        <input id="mm-form-checkout__identificationNumber" className={campoCls} inputMode="numeric" autoComplete="off" />
+                      </label>
+                      <input id="mm-form-checkout__cardholderEmail" type="hidden" value={email} readOnly />
+                      {tipoCartao === "credit_card" && pedido.total_cents >= 10000 ? (
+                        <label className="col-span-2 block min-w-0">
+                          <span className={rotuloCls}>Parcelas</span>
+                          <select id="mm-form-checkout__installments" className={campoCls} />
+                        </label>
+                      ) : (
+                        <select id="mm-form-checkout__installments" className="hidden" aria-hidden="true" tabIndex={-1} />
+                      )}
+                      <select id="mm-form-checkout__issuer" className="hidden" aria-hidden="true" tabIndex={-1} />
+                      {temMensal && (
+                        <label className="col-span-2 flex items-start gap-2.5 rounded-2xl bg-white/[.06] border border-white/10 p-3.5 cursor-pointer min-w-0">
+                          <input type="checkbox" checked={salvarCartao} onChange={(e) => setSalvarCartao(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#ff6a00]" />
+                          <span className="text-sm font-bold text-white/90">Salvar cartão e renovar automaticamente todo mês</span>
+                        </label>
+                      )}
+                      {cardMsg && (
+                        <p className={`col-span-2 rounded-2xl border text-sm font-bold p-3 ${cardMsg.tipo === "erro" ? "bg-red-500/15 border-red-400/40 text-red-100" : "bg-amber-500/15 border-amber-400/40 text-amber-100"}`}>
+                          {cardMsg.texto}
+                        </p>
+                      )}
+                      <button type="submit" disabled={pagandoCartao} className="mm-ativar col-span-2 w-full rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50">
+                        {pagandoCartao ? "Processando…" : `Pagar ${brlCents(pedido.total_cents)} no cartão`}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              <p className="text-center text-xs text-white/60 mt-4">🔒 Pagamento seguro · sem mensalidade obrigatória · cancela quando quiser</p>
+              <div className="mt-2 flex items-center gap-2">
+                <button onClick={onClose} className="flex-1 py-2 text-sm text-white/60 font-bold">Agora não</button>
+                <WhatsIcon msg={waMsg} />
+              </div>
+            </>
           ) : (
             <>
               <p className="mt-5 text-4xl">{item.icon}</p>
@@ -219,19 +839,19 @@ function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemC
                     </div>
                     <p className="text-3xl font-extrabold text-center mt-3">{brlCents(totalCents ?? 0)}</p>
                     {item.detalhePreco && <p className="text-xs font-bold text-[#7a6a63] mt-1 text-center">{item.detalhePreco}</p>}
-                    <p className="text-[11px] text-[#7a6a63] mt-2 text-center">Confirmar grava o pedido pendente no servidor, sem cobrar nada agora. A ativação só vale depois da confirmação do pagamento.</p>
+                    <p className="text-[11px] text-[#7a6a63] mt-2 text-center">Confirmar abre o pagamento aqui mesmo: Pix ou cartão, sem sair da tela. A função acende na confirmação.</p>
                   </>
                 )}
               </div>
               {erro && <p className="mt-3 rounded-2xl bg-red-500/15 border border-red-400/40 text-red-100 text-sm font-bold p-3">{erro}</p>}
               <p className="text-center text-xs text-white/60 mt-3">🔒 Sem mensalidade obrigatória · cancela quando quiser</p>
               <button onClick={confirmar} disabled={enviando || totalCents === null} className="mm-ativar mt-4 w-full rounded-2xl py-3.5 font-extrabold text-white disabled:opacity-50">
-                {enviando ? "Gravando pedido…" : totalCents === null ? "Aguardando preço do servidor…" : `Confirmar pedido — ${brlCents(totalCents)}`}
+                {enviando ? "Confirmando…" : totalCents === null ? "Aguardando preço do servidor…" : `Confirmar pedido — ${brlCents(totalCents)}`}
               </button>
-              <a href={wa(`Oi! Quero ativar ${item.nome} na minha loja${storeName ? ` ${storeName}` : ""} pelo Máximo Menu.`)} target="_blank" rel="noreferrer" className="mt-2 block text-center w-full py-2 text-sm text-white/70 font-bold">
-                Prefiro falar no WhatsApp
-              </a>
-              <button onClick={onClose} className="w-full py-1 text-sm text-white/50 font-bold">Agora não</button>
+              <div className="mt-2 flex items-center gap-2">
+                <button onClick={onClose} className="flex-1 py-2 text-sm text-white/60 font-bold">Agora não</button>
+                <WhatsIcon msg={waMsg} />
+              </div>
             </>
           )}
         </div>
@@ -241,91 +861,10 @@ function Checkout({ item, storeId, storeName, onClose, onPedido }: { item: ItemC
 }
 
 
-// Pedidos de ativação gravados no servidor (Fase A): a loja dona
-// vê os próprios pedidos pendentes via RLS. Nada aqui é "recebido" —
-// pagamento confirmado só na Fase B em diante.
-type PedidoLista = { id: string; status: string; total_cents: number; created_at: string; items: { name: string; price_cents: number; period: string }[] };
-
-function PedidosServidor({ storeId, recarregar }: { storeId: string; recarregar: number }) {
-  const [pedidos, setPedidos] = useState<PedidoLista[] | null>(null);
-  const [erro, setErro] = useState("");
-  useEffect(() => {
-    let vivo = true;
-    supabase
-      .from("activation_orders")
-      .select("id,status,total_cents,created_at,items:activation_order_items(name,price_cents,period)")
-      .eq("store_id", storeId)
-      .order("created_at", { ascending: false })
-      .limit(20)
-      .then(({ data, error }) => {
-        if (!vivo) return;
-        if (error) { setErro("Pedidos do servidor ainda não disponíveis neste ambiente."); setPedidos([]); return; }
-        setPedidos((data ?? []) as PedidoLista[]);
-      });
-    return () => { vivo = false; };
-  }, [storeId, recarregar]);
-  const pendentes = (pedidos ?? []).filter((p) => p.status === "pendente");
-  const totalPendente = pendentes.reduce((soma, p) => soma + p.total_cents, 0);
-  const stats = [
-    { rotulo: "Pedidos pendentes", valor: pedidos === null ? "…" : String(pendentes.length), icon: "🧾" },
-    { rotulo: "Total pendente", valor: pedidos === null ? "…" : brlCents(totalPendente), icon: "⏳" },
-    { rotulo: "Cobrado até agora", valor: "R$ 0,00", icon: "🔒" },
-  ];
-  return (
-    <section id="ativacoes" className="rounded-3xl p-5 sm:p-7 mt-4 text-white min-w-0" style={{ background: "#111" }}>
-      <div className="flex items-center gap-3 min-w-0">
-        <img src="/maximo-menu-logo.svg" alt="Máximo Menu" className="h-12 w-12 rounded-2xl object-cover shrink-0" />
-        <div className="min-w-0">
-          <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: "#fdba74" }}>Pedidos gravados no servidor</p>
-          <h3 className="text-xl sm:text-2xl font-extrabold leading-tight">Meus pedidos de ativação</h3>
-        </div>
-      </div>
-      <div className="grid grid-cols-3 gap-3 mt-5">
-        {stats.map((st) => (
-          <div key={st.rotulo} className="rounded-2xl bg-white/[.06] border border-white/10 p-3 sm:p-4 min-w-0">
-            <p className="text-lg sm:text-xl">{st.icon}</p>
-            <p className="font-extrabold text-[15px] sm:text-2xl leading-tight break-words" style={{ color: "#fdba74" }}>{st.valor}</p>
-            <p className="text-[11px] sm:text-xs text-white/70 font-bold">{st.rotulo}</p>
-          </div>
-        ))}
-      </div>
-      <div className="mt-4 space-y-2">
-        {pedidos === null ? (
-          <p className="text-sm text-white/70 font-bold text-center py-3">Buscando pedidos no servidor…</p>
-        ) : erro ? (
-          <p className="text-sm text-white/70 font-bold text-center py-3">{erro}</p>
-        ) : pedidos.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/25 p-5 text-center">
-            <p className="font-extrabold">Nenhum pedido ainda</p>
-            <p className="text-sm text-white/70 mt-1">Ativa um módulo aí em cima e confirma — o pedido pendente aparece aqui, gravado no servidor.</p>
-          </div>
-        ) : pedidos.map((p) => {
-          const d = new Date(p.created_at);
-          const hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-          const dia = d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-          return (
-            <div key={p.id} className="rounded-2xl bg-white/[.06] border border-white/10 p-4 flex items-center gap-3 min-w-0">
-              <span className="shrink-0 h-3 w-3 rounded-full" style={{ background: p.status === "pendente" ? "#ffa200" : "#22c55e", boxShadow: "0 0 12px rgba(255,162,0,.8)" }} />
-              <p className="text-sm min-w-0 flex-1">
-                <span className="text-white/60 font-bold">{dia} · {hora}</span>{" — "}
-                <strong style={{ color: "#fdba74" }}>{p.items.map((i) => i.name).join(" + ")}</strong>
-                <span className="block text-xs text-white/60">pedido nº {p.id.slice(0, 8)} · {p.status} · nada cobrado</span>
-              </p>
-              <p className="shrink-0 font-extrabold whitespace-nowrap" style={{ color: "#fdba74" }}>{brlCents(p.total_cents)}</p>
-            </div>
-          );
-        })}
-      </div>
-      <p className="text-xs text-white/55 mt-4">Preço vem do catálogo no servidor — a tela não manda valor. A função só acende depois do pagamento confirmado (próxima fase).</p>
-    </section>
-  );
-}
-
-
 // Subir de plano (28/12/2026, pedido do Guilherme): duas opções com copy
-// forte de benefício, igual à página de vendas, caindo no mesmo checkout.
-// Preços da página de vendas: Intermediário R$ 597 (6x R$ 99,50),
-// Premium R$ 1.149,50 (5x R$ 229,90). Pedido pendente no servidor (Fase A).
+// forte de benefício, igual à página de vendas, caindo no mesmo checkout
+// (pagamento Pix/cartão na mesma tela). Preços da página de vendas:
+// Intermediário R$ 597 (6x R$ 99,50), Premium R$ 1.149,50 (5x R$ 229,90).
 const PLANOS: (ItemCheckout & { selo?: string; beneficios: string[]; destaque?: boolean })[] = [
   {
     id: "plano-intermediario", icon: "🚀", nome: "Plano Intermediário", preco: 597, periodo: " à vista no Pix",
@@ -343,7 +882,7 @@ const PLANOS: (ItemCheckout & { selo?: string; beneficios: string[]; destaque?: 
   },
 ];
 
-function PlanosModal({ onClose, onEscolher }: { onClose: () => void; onEscolher: (plano: ItemCheckout) => void }) {
+function PlanosModal({ storeName, onClose, onEscolher }: { storeName?: string; onClose: () => void; onEscolher: (plano: ItemCheckout) => void }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
@@ -385,7 +924,10 @@ function PlanosModal({ onClose, onEscolher }: { onClose: () => void; onEscolher:
             ))}
           </div>
           <p className="text-center text-xs text-white/60 mt-4">🔒 Pagamento seguro · garantia de 15 dias · sem mensalidade obrigatória</p>
-          <button onClick={onClose} className="mt-1 w-full py-2 text-sm text-white/70 font-bold">Agora não</button>
+          <div className="mt-1 flex items-center gap-2">
+            <button onClick={onClose} className="flex-1 py-2 text-sm text-white/70 font-bold">Agora não</button>
+            <WhatsIcon msg={`Oi! Quero subir de plano na minha loja${storeName ? ` ${storeName}` : ""} pelo Máximo Menu.`} />
+          </div>
         </div>
       </div>
     </div>
@@ -443,19 +985,49 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
   const [popup, setPopup] = useState(false);
   const [checkout, setCheckout] = useState<ItemCheckout | null>(null);
   const [planos, setPlanos] = useState(false);
-  const [recarregarPedidos, setRecarregarPedidos] = useState(0);
+  // Módulos ativos da loja (store_modules): module_key -> active_until.
+  // Se a tabela ainda não existir neste ambiente, erro silencioso e a
+  // tela segue como antes (sem marcar ativo).
+  const [ativos, setAtivos] = useState<Record<string, string | null>>({});
+  const [ativosCarregados, setAtivosCarregados] = useState(false);
+  const [recarregarAtivos, setRecarregarAtivos] = useState(0);
+
+  useEffect(() => {
+    let vivo = true;
+    supabase
+      .from("store_modules")
+      .select("module_key,status,active_until")
+      .eq("store_id", store.id)
+      .then(({ data, error }) => {
+        if (!vivo) return;
+        setAtivosCarregados(true);
+        if (error || !data) return;
+        const agora = Date.now();
+        const mapa: Record<string, string | null> = {};
+        for (const linha of data as { module_key: string; status: string; active_until: string | null }[]) {
+          const statusOk = ["ativa", "ativo", "active", "confirmada", "confirmado"].includes(normStatus(linha.status));
+          const dentroDoPrazo = !linha.active_until || new Date(linha.active_until).getTime() > agora;
+          if (statusOk && dentroDoPrazo) mapa[linha.module_key] = linha.active_until ?? null;
+        }
+        setAtivos(mapa);
+      });
+    return () => { vivo = false; };
+  }, [store.id, recarregarAtivos]);
+
+  const cuidadoAtivo = store.care_active || "cuidado" in ativos;
+  const sumidosAtivo = incluso || "sumidos" in ativos;
 
   // Gatilho automático pelo dado real: sumidos > 0, sem módulo ativo,
-  // abre 1x por sessão ao entrar na aba.
+  // abre 1x por sessão ao entrar na aba (espera saber o estado ativo).
   useEffect(() => {
-    if (incluso || sumidos === 0) return;
+    if (!ativosCarregados || sumidosAtivo || sumidos === 0) return;
     try {
       if (sessionStorage.getItem("mm-popup-sumidos")) return;
       sessionStorage.setItem("mm-popup-sumidos", "1");
     } catch { /* sem sessionStorage, abre mesmo assim */ }
     const t = setTimeout(() => setPopup(true), 600);
     return () => clearTimeout(t);
-  }, [incluso, sumidos]);
+  }, [ativosCarregados, sumidosAtivo, sumidos]);
 
   const soma = MODULOS.reduce((a, m) => a + m.preco, 0);
 
@@ -474,14 +1046,14 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
           <p className="text-xs font-extrabold uppercase tracking-wide" style={{ color: "#fdba74" }}>⭐ Item principal — o que mantém a loja vendendo</p>
           <h3 className="text-2xl font-extrabold mt-1">
             Cuidado mensal — {plano === "premium" ? "incluso no Premium" : "R$ 30/mês"}
-            {store.care_active ? <span style={{ color: "#22c55e" }}> ✓ ativo</span> : null}
+            {cuidadoAtivo ? <span style={{ color: "#22c55e" }}> ✓ Ativo</span> : null}
           </h3>
           <p className="text-sm text-white/80 mt-1">
             {plano === "premium"
               ? "No Premium o cuidado já vem junto do plano: loja sempre no ar, atualizada e com acompanhamento mais próximo pra crescer sem travar."
               : "Loja fora do ar não vende. Backup, atualização, suporte e ajustes todo mês pra loja ficar sempre pronta pra receber pedido — sem vocês perderem tempo com parte técnica. Sem mensalidade obrigatória: ativa quem quer crescer sem travar."}
           </p>
-          {!store.care_active && plano !== "premium" && (
+          {!cuidadoAtivo && plano !== "premium" && (
             <button onClick={() => setCheckout({ id: "cuidado", nome: "Cuidado mensal", beneficio: "Loja sempre no ar e pronta pra vender: backup, atualização, suporte e ajustes todo mês, sem perder tempo com parte técnica.", preco: 30, icon: "🦊" })}
               className="mm-ativar mt-4 inline-block rounded-2xl px-6 py-3.5 text-base font-extrabold text-white">
               Ativar o cuidado agora
@@ -490,7 +1062,7 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
         </div>
       </div>
 
-      {!incluso && sumidos > 0 && (
+      {!sumidosAtivo && sumidos > 0 && (
         <button onClick={() => setPopup(true)} className="w-full text-left rounded-3xl border border-[var(--loja-border)] bg-[var(--loja-soft)] p-4 sm:p-5 mb-4 min-w-0">
           <p className="font-extrabold text-[#3f3530]">
             <span className="text-3xl align-middle mr-2" style={{ color: "#ff6a00" }}>{sumidos}</span>
@@ -512,35 +1084,55 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 pt-2 min-w-0">
-        {MODULOS.map((m, i) => (
-          <div key={m.id} className="mm-card relative rounded-3xl border-2 bg-white p-4 sm:p-5 min-w-0 flex flex-col shadow-sm" style={{ borderColor: "rgba(255,106,0,.45)", animationDelay: `${i * 70}ms` }}>
-            <span className="mm-novo absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">{m.emBreve ? "🛠️ Em breve" : "🔥 Novo"}</span>
-            <p className="mm-icone text-3xl w-12 h-12 grid place-items-center rounded-2xl" style={{ background: "rgba(255,106,0,.12)" }}>{m.icon}</p>
-            <h3 className="font-extrabold text-[#3f3530] mt-3 leading-snug text-base">{m.nome}</h3>
-            <p className="text-sm text-[#7a6a63] mt-1 flex-1">{m.beneficio}</p>
-            <div className="flex items-center justify-between gap-2 mt-4 min-w-0">
-              {incluso && !m.emBreve ? (
-                <span className="text-sm font-extrabold" style={{ color: "#16a34a" }}>✓ Incluso no plano</span>
+        {MODULOS.map((m, i) => {
+          const ativo = m.id in ativos;
+          const ativoAte = ativos[m.id];
+          return (
+            <div key={m.id} className="mm-card relative rounded-3xl border-2 bg-white p-4 sm:p-5 min-w-0 flex flex-col shadow-sm" style={{ borderColor: ativo ? "rgba(34,197,94,.55)" : "rgba(255,106,0,.45)", animationDelay: `${i * 70}ms` }}>
+              {m.emBreve ? (
+                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#57534e" }}>Em breve</span>
+              ) : ativo ? (
+                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#16a34a" }}>✓ Ativo</span>
               ) : (
-                <>
-                  <span className="font-extrabold text-lg text-[#3f3530] whitespace-nowrap">+R$ {m.preco}<span className="text-xs text-[#7a6a63]">/mês</span></span>
-                  {m.emBreve ? (
-                    <button onClick={() => window.open(wa(`Oi! Quero saber da ativação manual do módulo ${m.nome} (+R$ ${m.preco}/mês) na minha loja${store.name ? ` ${store.name}` : ""} pelo Máximo Menu.`), "_blank")}
-                      className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-extrabold border-2" style={{ borderColor: "#ff6a00", color: "#ff6a00", background: "#fff" }}>
-                      Ativação manual
-                    </button>
-                  ) : (
+                <span className="mm-novo absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">🔥 Novo</span>
+              )}
+              <p className="mm-icone text-3xl w-12 h-12 grid place-items-center rounded-2xl" style={{ background: "rgba(255,106,0,.12)" }}>{m.icon}</p>
+              <h3 className="font-extrabold text-[#3f3530] mt-3 leading-snug text-base">{m.nome}</h3>
+              <p className="text-sm text-[#7a6a63] mt-1 flex-1">{m.beneficio}</p>
+              <div className="flex items-center justify-between gap-2 mt-4 min-w-0">
+                {m.emBreve ? (
+                  <>
+                    <span className="font-extrabold text-lg text-[#a89a92] whitespace-nowrap">+R$ {m.preco}<span className="text-xs">/mês</span></span>
+                    <WhatsIcon msg={`Oi! Quero saber quando o módulo ${m.nome} lançar no Máximo Menu pra minha loja${store.name ? ` ${store.name}` : ""}.`} />
+                  </>
+                ) : ativo ? (
+                  <span className="text-sm font-extrabold" style={{ color: "#16a34a" }}>✓ Ativo</span>
+                ) : incluso ? (
+                  <span className="text-sm font-extrabold" style={{ color: "#16a34a" }}>✓ Incluso no plano</span>
+                ) : (
+                  <>
+                    <span className="font-extrabold text-lg text-[#3f3530] whitespace-nowrap">+R$ {m.preco}<span className="text-xs text-[#7a6a63]">/mês</span></span>
                     <button onClick={() => setCheckout(m)}
                       className="mm-ativar shrink-0 rounded-xl px-5 py-2.5 text-sm font-extrabold text-white">
                       Ativar
                     </button>
-                  )}
-                </>
+                  </>
+                )}
+              </div>
+              {!m.emBreve && (
+                <p className="text-[11px] mt-2 font-bold" style={{ color: ativo || incluso ? "#16a34a" : "#ff6a00" }}>
+                  {ativo
+                    ? ativoAte
+                      ? `✓ Ativo até ${new Date(ativoAte).toLocaleDateString("pt-BR")}`
+                      : "✓ Ativo na loja"
+                    : incluso
+                      ? "✓ Ativo no plano"
+                      : "Não ativo — função parada na loja"}
+                </p>
               )}
             </div>
-            <p className="text-[11px] mt-2 font-bold" style={{ color: incluso && !m.emBreve ? "#16a34a" : "#ff6a00" }}>{m.emBreve ? "🛠️ Em breve — fora do checkout por enquanto; ativação manual pelo WhatsApp" : incluso ? "✓ Ativo no plano" : "Não ativo — função parada na loja"}</p>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {!incluso && (
@@ -558,11 +1150,18 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
         </div>
       )}
 
-      {<PedidosServidor storeId={store.id} recarregar={recarregarPedidos} />}
-
       <ModulePopup open={popup} sumidos={sumidos} onClose={() => setPopup(false)} onAtivar={() => { setPopup(false); const m = MODULOS.find((x) => x.id === "sumidos"); if (m) setCheckout(m); }} />
-      {planos && <PlanosModal onClose={() => setPlanos(false)} onEscolher={(plano) => { setPlanos(false); setCheckout(plano); }} />}
-      {checkout && <Checkout item={checkout} storeId={store.id} storeName={store.name} onClose={() => setCheckout(null)} onPedido={() => setRecarregarPedidos((n) => n + 1)} />}
+      {planos && <PlanosModal storeName={store.name} onClose={() => setPlanos(false)} onEscolher={(planoEscolhido) => { setPlanos(false); setCheckout(planoEscolhido); }} />}
+      {checkout && (
+        <Checkout
+          item={checkout}
+          storeId={store.id}
+          storeName={store.name}
+          ativos={{ ...ativos, ...(store.care_active ? { cuidado: null } : {}) }}
+          onClose={() => { setCheckout(null); setRecarregarAtivos((n) => n + 1); }}
+          onAtivado={() => setRecarregarAtivos((n) => n + 1)}
+        />
+      )}
     </div>
   );
 }

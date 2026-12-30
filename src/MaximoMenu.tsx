@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { StoreInfo } from "./Intermediario";
 import { supabase } from "./lib/supabase";
+import { decideUpsell, type UpsellCard, type UpsellSignals } from "./upsellPopups";
 
 // Aba "Máximo Menu" (28/12/2026): vitrine de módulos dentro do painel.
 // Modelo: vende uma vez, sem mensalidade obrigatória; o painel é o upsell.
@@ -920,17 +921,16 @@ function PlanosModal({ storeName, onClose, onEscolher }: { storeName?: string; o
   );
 }
 
-function ModulePopup({ open, sumidos, onClose, onAtivar }: { open: boolean; sumidos: number; onClose: () => void; onAtivar: () => void }) {
+function UpsellPopup({ card, onClose, onAtivar }: { card: UpsellCard | null; onClose: () => void; onAtivar: () => void }) {
   useEffect(() => {
-    if (!open) return;
+    if (!card) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [open, onClose]);
-  if (!open) return null;
-  const checks = ["Lista de quem sumiu, com nome e WhatsApp", "Mensagem pronta pra chamar de volta e vender de novo", "Cupom pra dar o empurrão final na compra"];
+  }, [card, onClose]);
+  if (!card) return null;
   return (
-    <div className="fixed inset-0 z-[95] grid place-items-center p-3 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Clientes sumidos Máximo Menu">
+    <div className="fixed inset-0 z-[95] grid place-items-center p-3 overflow-y-auto" role="dialog" aria-modal="true" aria-label={`Máximo Menu: ${card.titulo}`}>
       <button aria-label="Fechar" className="fixed inset-0 bg-black/70 backdrop-blur-[2px]" onClick={onClose} />
       <div className="relative w-full max-w-lg rounded-[26px] overflow-hidden shadow-2xl my-auto" style={{ background: "#111", color: "#fff" }}>
         <div className="p-5 sm:p-7" style={{ background: "radial-gradient(420px 220px at 100% 0, rgba(255,106,0,.35), transparent 65%)" }}>
@@ -944,19 +944,14 @@ function ModulePopup({ open, sumidos, onClose, onAtivar }: { open: boolean; sumi
             </div>
             <button onClick={onClose} aria-label="Fechar" className="shrink-0 h-9 w-9 grid place-items-center rounded-full bg-white/10 font-extrabold">✕</button>
           </div>
-          <p className="mt-5 text-2xl sm:text-3xl font-extrabold leading-tight">
-            <span style={{ color: "#ff6a00" }}>{sumidos} {sumidos === 1 ? "cliente sumiu" : "clientes sumiram"}</span>
-            {" "}e {sumidos === 1 ? "parou" : "pararam"} de comprar na sua loja
-          </p>
-          <p className="mt-2 text-sm text-white/80">
-            Cada mês parado, esse cliente esfria mais — e pode já estar comprando de outro. É a venda mais fácil de recuperar: já conhece a loja, só precisa ser chamado de volta.
-          </p>
+          <p className="mt-5 text-2xl sm:text-3xl font-extrabold leading-tight">{card.icon} {card.titulo}</p>
+          <p className="mt-2 text-sm text-white/80">{card.corpo}</p>
           <div className="mt-5 rounded-2xl bg-white/[.06] border border-white/10 p-4 space-y-2">
-            {checks.map((c) => (
+            {card.checks.map((c) => (
               <p key={c} className="text-sm flex gap-2"><span style={{ color: "#22c55e" }} className="font-extrabold">✓</span>{c}</p>
             ))}
           </div>
-          <button onClick={onAtivar} className="mm-ativar mt-5 block w-full text-center rounded-2xl py-3.5 font-extrabold text-white">Recuperar esses clientes — +R$ 15/mês</button>
+          <button onClick={onAtivar} className="mm-ativar mt-5 block w-full text-center rounded-2xl py-3.5 font-extrabold text-white">{card.cta}</button>
           <button onClick={onClose} className="mt-2 w-full py-2 text-sm text-white/70 font-bold">Agora não</button>
         </div>
       </div>
@@ -964,11 +959,12 @@ function ModulePopup({ open, sumidos, onClose, onAtivar }: { open: boolean; sumi
   );
 }
 
-export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; sumidosNomes: string[] }) {
+export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: StoreInfo; sumidosNomes: string[]; sinais?: Omit<UpsellSignals, "sumidos"> }) {
   const plano = store.plan ?? "basico";
   const incluso = plano === "intermediario" || plano === "premium";
   const sumidos = sumidosNomes.length;
-  const [popup, setPopup] = useState(false);
+  const [popupCard, setPopupCard] = useState<UpsellCard | null>(null);
+  const popupTemaRef = useRef<string | null>(null);
   const [checkout, setCheckout] = useState<ItemCheckout | null>(null);
   const [planos, setPlanos] = useState(false);
   // Módulos ativos da loja (store_modules): module_key -> active_until.
@@ -1003,17 +999,45 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
   const cuidadoAtivo = store.care_active || "cuidado" in ativos;
   const sumidosAtivo = incluso || "sumidos" in ativos;
 
-  // Gatilho automático pelo dado real: sumidos > 0, sem módulo ativo,
-  // abre 1x por sessão ao entrar na aba (espera saber o estado ativo).
+  // Motor de pop-ups (29/12/2026): só do mês subsequente (30+ dias de
+  // loja), dado real acima do limiar, 1/semana, dispensou silencia 14d,
+  // temas intercalados, controle do dono na Central. Sem tabelas do motor
+  // neste ambiente, nenhum pop-up automático (silêncio, nunca número falso).
+  const registrarEvento = (theme: string, tipo: string, sinal?: number) => {
+    void supabase.from("upsell_popup_events").insert({ store_id: store.id, theme_key: theme, event_type: tipo, signal_value: sinal ?? null });
+  };
   useEffect(() => {
-    if (!ativosCarregados || sumidosAtivo || sumidos === 0) return;
-    try {
-      if (sessionStorage.getItem("mm-popup-sumidos")) return;
-      sessionStorage.setItem("mm-popup-sumidos", "1");
-    } catch { /* sem sessionStorage, abre mesmo assim */ }
-    const t = setTimeout(() => setPopup(true), 600);
-    return () => clearTimeout(t);
-  }, [ativosCarregados, sumidosAtivo, sumidos]);
+    if (!ativosCarregados || incluso) return;
+    let vivo = true;
+    (async () => {
+      const [loja, cfg, evs] = await Promise.all([
+        supabase.from("stores").select("created_at").eq("id", store.id).maybeSingle(),
+        supabase.from("upsell_campaign_settings").select("theme_key,enabled,manual_store_id,manual_until"),
+        supabase.from("upsell_popup_events").select("theme_key,event_type,created_at").eq("store_id", store.id).order("created_at", { ascending: false }).limit(50),
+      ]);
+      if (!vivo || cfg.error || evs.error) return;
+      const disabled = new Set((cfg.data ?? []).filter((c: any) => !c.enabled).map((c: any) => c.theme_key));
+      const manual = (cfg.data ?? []).find((c: any) => c.manual_store_id === store.id && c.manual_until && new Date(c.manual_until).getTime() > Date.now());
+      const ativosSet = new Set(Object.keys(ativos));
+      if (cuidadoAtivo) ativosSet.add("cuidado");
+      const decisao = decideUpsell({
+        storeCreatedAt: (loja.data as any)?.created_at ?? null,
+        signals: { sumidos, pedidos30d: 0, receita30d: 0, clientesUnicos30d: 0, repetidos30d: 0, diasSemPedido7d: 0, ...(sinais ?? {}) },
+        activeItems: ativosSet, disabledThemes: disabled,
+        manualTheme: manual?.theme_key ?? null, events: evs.data ?? [],
+      });
+      if (!decisao.show) return;
+      const t = setTimeout(() => {
+        if (!vivo) return;
+        popupTemaRef.current = decisao.card.theme;
+        setPopupCard(decisao.card);
+        registrarEvento(decisao.card.theme, "viu", decisao.card.sinal);
+      }, 600);
+      return () => clearTimeout(t);
+    })();
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ativosCarregados]);
 
   const soma = MODULOS.reduce((a, m) => a + m.preco, 0);
 
@@ -1047,21 +1071,6 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
           )}
         </div>
       </div>
-
-      {!sumidosAtivo && sumidos > 0 && (
-        <button onClick={() => setPopup(true)} className="w-full text-left rounded-3xl border border-[var(--loja-border)] bg-[var(--loja-soft)] p-4 sm:p-5 mb-4 min-w-0">
-          <p className="font-extrabold text-[#3f3530]">
-            <span className="text-3xl align-middle mr-2" style={{ color: "#ff6a00" }}>{sumidos}</span>
-            {sumidos === 1 ? "cliente sumiu" : "clientes sumiram"} e {sumidos === 1 ? "parou" : "pararam"} de comprar na sua loja
-          </p>
-          <div className="mt-3 space-y-1 blur-[5px] pointer-events-none select-none" aria-hidden="true">
-            {sumidosNomes.slice(0, 3).map((n, i) => (
-              <p key={i} className="text-sm text-[#7a6a63] truncate">{n} · (21) 9••••-•••• · última compra há mais de 30 dias</p>
-            ))}
-          </div>
-          <p className="text-sm font-bold mt-2" style={{ color: "#ff6a00" }}>Toque pra destravar a lista e chamar de volta 👉</p>
-        </button>
-      )}
 
       <p className="text-sm text-[#7a6a63] mb-3">
         {incluso
@@ -1136,7 +1145,13 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
         </div>
       )}
 
-      <ModulePopup open={popup} sumidos={sumidos} onClose={() => setPopup(false)} onAtivar={() => { setPopup(false); const m = MODULOS.find((x) => x.id === "sumidos"); if (m) setCheckout(m); }} />
+      <UpsellPopup card={popupCard}
+        onClose={() => { if (popupCard) registrarEvento(popupCard.theme, "dispensou", popupCard.sinal); setPopupCard(null); }}
+        onAtivar={() => { if (!popupCard) return; registrarEvento(popupCard.theme, "clicou", popupCard.sinal);
+          const item = popupCard.itemId === "cuidado"
+            ? { id: "cuidado", nome: "Cuidado mensal", beneficio: "Loja sempre no ar e pronta pra vender: backup, atualização, suporte e ajustes todo mês.", preco: 30, icon: "🦊" }
+            : MODULOS.find((x) => x.id === popupCard.itemId);
+          setPopupCard(null); if (item) setCheckout(item); }} />
       {planos && <PlanosModal storeName={store.name} onClose={() => setPlanos(false)} onEscolher={(planoEscolhido) => { setPlanos(false); setCheckout(planoEscolhido); }} />}
       {checkout && (
         <Checkout
@@ -1145,7 +1160,7 @@ export default function MaximoMenu({ store, sumidosNomes }: { store: StoreInfo; 
           storeName={store.name}
           ativos={{ ...ativos, ...(store.care_active ? { cuidado: null } : {}) }}
           onClose={() => { setCheckout(null); setRecarregarAtivos((n) => n + 1); }}
-          onAtivado={() => setRecarregarAtivos((n) => n + 1)}
+          onAtivado={() => { setRecarregarAtivos((n) => n + 1); if (popupTemaRef.current) { registrarEvento(popupTemaRef.current, "comprou"); popupTemaRef.current = null; } }}
         />
       )}
     </div>

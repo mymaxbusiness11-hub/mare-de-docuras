@@ -994,7 +994,7 @@ async function deleteCakeRequest(request: CakeRequest) {
     );
 
     setError(
-      `Não foi possível excluir a solicitação #${request.id}. ${requestError.message}`
+      `Não foi possível excluir a solicitação #${request.id}. Tente de novo.`
     );
 
     return;
@@ -1723,7 +1723,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
         console.error("Erro ao enviar imagem:", uploadError);
 
-        setError(`Não foi possível enviar a imagem: ${uploadError.message}`);
+        setError("Não foi possível enviar a imagem. Tente de novo.");
 
         return;
 
@@ -1755,15 +1755,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       console.error("Erro ao preparar/enviar imagem:", uploadError);
 
-      setError(
-
-        uploadError instanceof Error
-
-          ? uploadError.message
-
-          : "Ocorreu um erro ao preparar a imagem."
-
-      );
+      setError("Ocorreu um erro ao preparar a imagem. Tente de novo.");
 
     } finally {
 
@@ -2129,7 +2121,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       setError(
 
-        `Não foi possível excluir os itens do pedido #${order.id}. ${itemsError.message}`
+        `Não foi possível excluir os itens do pedido #${order.id}. Tente de novo.`
 
       );
 
@@ -2155,7 +2147,7 @@ async function deleteCakeRequest(request: CakeRequest) {
 
       setError(
 
-        `Não foi possível excluir o pedido #${order.id}. ${orderError.message}`
+        `Não foi possível excluir o pedido #${order.id}. Tente de novo.`
 
       );
 
@@ -2442,6 +2434,23 @@ async function deleteCakeRequest(request: CakeRequest) {
                   if (!ultimo.has(chave) || quando > ultimo.get(chave)!.quando) ultimo.set(chave, { nome: o.customer_name, quando });
                 }
                 return [...ultimo.values()].filter((c) => Date.now() - c.quando > 30 * 864e5).map((c) => c.nome);
+              })()} sinais={(() => {
+                const agora = Date.now();
+                const recentes = orders.filter((o) => agora - new Date(o.created_at).getTime() <= 30 * 864e5);
+                const porCliente = new Map<string, number>();
+                for (const o of recentes) {
+                  const chave = (o.customer_phone || o.customer_name || "").replace(/\D/g, "") || o.customer_name;
+                  if (chave) porCliente.set(chave, (porCliente.get(chave) ?? 0) + 1);
+                }
+                const diasComPedido = new Set(recentes.filter((o) => agora - new Date(o.created_at).getTime() <= 7 * 864e5)
+                  .map((o) => new Date(o.created_at).toDateString()));
+                return {
+                  pedidos30d: recentes.length,
+                  receita30d: recentes.reduce((a, o) => a + (Number(o.total) || 0), 0),
+                  clientesUnicos30d: porCliente.size,
+                  repetidos30d: [...porCliente.values()].filter((n) => n >= 2).length,
+                  diasSemPedido7d: Math.max(0, 7 - diasComPedido.size),
+                };
               })()} />
             </Suspense>
           )}

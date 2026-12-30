@@ -236,7 +236,7 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
   const [carregandoConfig, setCarregandoConfig] = useState(false);
   const [cardConfigErro, setCardConfigErro] = useState("");
   const [tipoCartao, setTipoCartao] = useState<"credit_card" | "debit_card">("credit_card");
-  const [salvarCartao, setSalvarCartao] = useState(false);
+  const [salvarCartao, setSalvarCartao] = useState(true); // já marcado: recorrente por padrão (pedido dele 29/12)
   const [pagandoCartao, setPagandoCartao] = useState(false);
   const [cardMsg, setCardMsg] = useState<{ tipo: "erro" | "pendente"; texto: string } | null>(null);
   const [cartaoSalvo, setCartaoSalvo] = useState(false);
@@ -279,7 +279,7 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
-  // E-mail do pagador: o da sessão logada (editável na etapa de pagamento).
+  // E-mail do pagador: interno, o da sessão logada — sem campo na tela (pedido dele 29/12).
   useEffect(() => {
     let vivo = true;
     supabase.auth.getUser().then(({ data }) => {
@@ -366,10 +366,6 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
 
   const gerarPix = async () => {
     if (!pedido || gerandoPix) return;
-    if (!emailOk) {
-      setPixErro("Confere o e-mail do pagador aí em cima pra gerar o Pix.");
-      return;
-    }
     setGerandoPix(true);
     setPixErro("");
     setCopiado(false);
@@ -381,7 +377,7 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
     let error: unknown = null;
     for (let tentativa = 1; tentativa <= 3; tentativa++) {
       const resultado = await supabase.functions.invoke("modulo-checkout", {
-        body: { order_id: pedido.order_id, method: "pix", payer_email: email.trim() },
+        body: { order_id: pedido.order_id, method: "pix", ...(emailOk ? { payer_email: email.trim() } : {}) },
       });
       data = resultado.data;
       error = resultado.error;
@@ -424,11 +420,10 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
   // Escolheu Pix: gera o QR na hora (se o e-mail já estiver válido).
   useEffect(() => {
     if (etapa !== "pagamento" || metodo !== "pix" || !pedido || pix || gerandoPix || tentouPixRef.current) return;
-    if (!emailOk) return;
     tentouPixRef.current = true;
     void gerarPix();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [etapa, metodo, pedido, pix, gerandoPix, emailOk]);
+  }, [etapa, metodo, pedido, pix, gerandoPix]);
 
   // Contagem regressiva da expiração do QR.
   useEffect(() => {
@@ -539,10 +534,6 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
   const handleCardSubmit = async (event: Event) => {
     event.preventDefault();
     if (pagandoCartao || !cardFormRef.current || !pedido) return;
-    if (!emailOk) {
-      setCardMsg({ tipo: "erro", texto: "Confere o e-mail do pagador aí em cima pra pagar com cartão." });
-      return;
-    }
     const data = cardFormRef.current.getCardFormData();
     if (!data.token || !data.paymentMethodId) {
       setCardMsg({ tipo: "erro", texto: "Confira os dados do cartão e tente de novo, ou pague com Pix." });
@@ -567,7 +558,7 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
         payment_method_id: data.paymentMethodId,
         payment_type: data.paymentTypeId === "debit_card" || data.paymentTypeId === "credit_card" ? data.paymentTypeId : tipoCartao,
         installments: tipoCartao === "debit_card" ? 1 : Math.min(6, Math.max(1, Number(data.installments) || 1)),
-        payer_email: email.trim(),
+        ...(emailOk ? { payer_email: email.trim() } : {}),
         identification_type: data.identificationType || "CPF",
         identification_number: data.identificationNumber,
         save_card: temMensal ? salvarCartao : false,
@@ -637,11 +628,6 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
                 {pedido.items.map((i) => i.name).join(" + ")} — <strong style={{ color: "#fdba74" }}>{brlCents(pedido.total_cents)}</strong>
                 {temMensal ? "/mês" : ""}. Paga aqui mesmo e a função acende na hora da confirmação.
               </p>
-
-              <label className="block mt-5">
-                <span className={rotuloCls}>E-mail do pagador</span>
-                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" autoComplete="email" className={campoCls} />
-              </label>
 
               <div className="grid grid-cols-2 gap-3 mt-4">
                 <button

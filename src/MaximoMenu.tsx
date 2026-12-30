@@ -774,7 +774,7 @@ function Checkout({ item, storeId, storeName, ativos, onClose, onAtivado }: {
                       <select id="mm-form-checkout__issuer" className="hidden" aria-hidden="true" tabIndex={-1} />
                       {temMensal && (
                         <label className="col-span-2 flex items-start gap-2.5 rounded-2xl bg-white/[.06] border border-white/10 p-3.5 cursor-pointer min-w-0">
-                          <input type="checkbox" checked={salvarCartao} onChange={(e) => setSalvarCartao(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#ff6a00]" />
+                          <input type="checkbox" checked={salvarCartao} onChange={(e) => setSalvarCartao(e.target.checked)} aria-label="Salvar cartão e renovar automaticamente todo mês" className="mt-0.5 w-5 h-5 shrink-0 accent-[#ff6a00]" />
                           <span className="text-sm font-bold text-white/90">Salvar cartão e renovar automaticamente todo mês</span>
                         </label>
                       )}
@@ -968,6 +968,173 @@ function UpsellPopup({ card, onClose, onAtivar }: { card: UpsellCard | null; onC
   );
 }
 
+// Folha de venda do módulo (30/12/2026, pedido do Guilherme): tocar no
+// card abre a venda — dor forte na frente, prévia visual de como fica,
+// ganhos, valor por dia batendo no bolso e "cancela quando quiser" em
+// destaque. O Ativar direto do card continua pra quem já decidiu.
+// Trancado vende o Intermediário em vez de só barrar. Sem promessa de
+// resultado garantido: a conta é "1 pedido/cliente a mais já paga".
+type VendaModulo = {
+  manchete: string;
+  dor: string;
+  ganhos: string[];
+  ancora: string; // frase do valor por dia, específica da dor
+  previaTitulo: string;
+  previaSelo: string;
+  previaLinhas: string[];
+};
+const VENDA_MODULO: Record<string, VendaModulo> = {
+  cupom: {
+    manchete: "Dia fraco parado é dinheiro parado.",
+    dor: "A loja aberta, a equipe esperando — e o pedido não vem. Enquanto isso, a concorrência faz promoção e leva o cliente que era pra ser da sua loja.",
+    ganhos: ["Cupom pronto pra puxar pedido justamente no dia fraco", "Campanha criada em minutos, sem depender de anúncio", "Cliente volta pelo desconto — e fica pelo sabor"],
+    ancora: "pra encher o dia fraco: 1 pedido a mais no mês já pagou",
+    previaTitulo: "🎟️ 10% OFF hoje na loja",
+    previaSelo: "CUPOM ATIVO",
+    previaLinhas: ["Código: VOLTA10", "Vale hoje até fechar", "Cliente aplica no pedido, sem digitar nada no WhatsApp"],
+  },
+  artes: {
+    manchete: "Loja que some do feed some da cabeça do cliente.",
+    dor: "Todo dia o cliente vê a concorrência postando — e a sua loja quieta. Quem aparece, vende. Quem some, é esquecido.",
+    ganhos: ["Artes prontas e editáveis com o design da loja, todo mês", "Postar sem travar na criação e sem pagar designer", "Feed vivo chamando pedido toda semana"],
+    ancora: "pra loja aparecer todo mês: 1 pedido vindo do feed já pagou",
+    previaTitulo: "🎨 Arte do mês pronta pra postar",
+    previaSelo: "EDITÁVEL NO CELULAR",
+    previaLinhas: ["Troca foto e preço em minutos", "Com as cores e a cara da loja", "Pronta pra feed, story e status"],
+  },
+  tematica: {
+    manchete: "Data forte não espera loja despreparada.",
+    dor: "Páscoa, Dia das Mães, Natal: o cliente entra no clima e compra de quem entrou primeiro. Cardápio igual ao de todo dia, na data que mais vende, é dinheiro deixado na mesa.",
+    ganhos: ["Modelos prontos de Páscoa, Dia das Mães, Natal e outras épocas fortes", "Estilo e design da época sem refazer a loja inteira", "Entrar na data vendendo — não correndo atrás quando já passou"],
+    ancora: "pra loja entrar na época vendendo: 1 pedido da data forte já pagou",
+    previaTitulo: "🐰 Páscoa chegou na loja!",
+    previaSelo: "PRÉVIA · COMO FICA O CARDÁPIO",
+    previaLinhas: ["🎄 Natal · 💐 Dia das Mães · 🐰 Páscoa", "Capa, cores e selos no clima da época", "Produtos da data em destaque no topo"],
+  },
+  relatorio: {
+    manchete: "Quem não mede, chuta. E chute custa caro.",
+    dor: "Sem saber o que mais vende, a loja gasta com o que não volta e deixa faltar justamente o que o cliente quer.",
+    ganhos: ["O que mais vende e o que só ocupa espaço — sem achismo", "Dias fortes e ticket médio na mão", "Dinheiro colocado só onde volta"],
+    ancora: "pra parar de chutar: 1 erro evitado no mês já pagou",
+    previaTitulo: "📈 O que mais vendeu esta semana",
+    previaSelo: "PRÉVIA · RELATÓRIO DA LOJA",
+    previaLinhas: ["🏆 Produto campeão no topo", "📅 Dia mais forte da semana", "💰 Ticket médio dos pedidos"],
+  },
+  sumidos: {
+    manchete: "Cliente que sumiu já está comprando de outro.",
+    dor: "Todo dia que passa sem chamar de volta, ele acostuma na concorrência. Recuperar quem já comprava é a venda mais barata que existe — e a loja está deixando escapar.",
+    ganhos: ["Lista de quem parou de comprar, com nome e tempo", "Mensagem pronta pra chamar de volta no WhatsApp", "Venda recuperada sem gastar um real com anúncio"],
+    ancora: "pra um cliente voltar: recuperar 1 cliente no mês já pagou tudo",
+    previaTitulo: "👥 Clientes pra recuperar hoje",
+    previaSelo: "PRÉVIA · QUEM SUMIU",
+    previaLinhas: ["Quem comprava toda semana e parou", "Mensagem de volta pronta pra enviar", "Sem anúncio, sem custo por clique"],
+  },
+  fidelidade: {
+    manchete: "Vender uma vez é pouco. O lucro mora em quem volta.",
+    dor: "Cliente novo custa caro pra conquistar. Se ele compra uma vez e nunca mais volta, a loja trabalha o dobro pra ganhar o mesmo.",
+    ganhos: ["Pontos que fazem o cliente escolher a sua loja de novo", "Quem volta compra mais — e ainda indica", "Menos dependência de cliente novo todo mês"],
+    ancora: "pra cliente voltar sozinho: 1 retorno a mais no mês já pagou",
+    previaTitulo: "⭐ Faltam 2 pedidos pro prêmio",
+    previaSelo: "PRÉVIA · PONTOS DO CLIENTE",
+    previaLinhas: ["Pontos a cada compra, sem cartão de papel", "Prêmio que puxa o próximo pedido", "Cliente fiel na sua loja, não na concorrência"],
+  },
+  carrinho: {
+    manchete: "Pedido montado e abandonado é venda escapando na porta.",
+    dor: "A pessoa escolheu tudo, chegou na hora de fechar — e sumiu. Sem lembrete, aquela venda morre ali, todo dia.",
+    ganhos: ["Lembrete automático pra voltar e fechar a compra", "Recupera venda que já estava quase feita", "Sem a equipe precisar correr atrás de ninguém"],
+    ancora: "pra fechar venda escapando: 1 carrinho recuperado já pagou",
+    previaTitulo: "🛒 Seu pedido está te esperando",
+    previaSelo: "PRÉVIA · LEMBRETE AUTOMÁTICO",
+    previaLinhas: ["Carrinho montado, faltou só fechar", "Lembrete na hora certa, sem spam", "Venda recuperada sem esforço manual"],
+  },
+  avaliacao: {
+    manchete: "Cliente novo compra de quem outros já aprovaram.",
+    dor: "Sem avaliação visível, quem nunca comprou fica com medo — e pede da loja que mostra prova. A sua qualidade precisa aparecer.",
+    ganhos: ["Avaliação pedida na hora certa, logo após o pedido", "Prova social que ajuda a fechar a próxima venda", "Reputação crescendo sozinha, pedido a pedido"],
+    ancora: "pra prova social vender por você: 1 cliente novo convencido já pagou",
+    previaTitulo: "💬 ★★★★★ “Melhor da região!”",
+    previaSelo: "PRÉVIA · AVALIAÇÃO NOVA",
+    previaLinhas: ["Pedido entregue → avaliação pedida", "Estrelas visíveis pra quem chega", "Confiança que fecha pedido"],
+  },
+  "taxa-distancia": {
+    manchete: "Entrega cobrada errada come o lucro calada.",
+    dor: "Taxa igual pra perto e pra longe: ou a loja perde dinheiro na entrega distante, ou espanta o cliente de perto. Todo dia, sem fazer barulho.",
+    ganhos: ["Taxa justa pela distância real de cada entrega", "Sem prejuízo escondido saindo do bolso da loja", "Cliente entende o valor e não reclama"],
+    ancora: "pra entrega parar de comer lucro: 2 entregas certas já pagaram",
+    previaTitulo: "🛵 Taxa certa por distância",
+    previaSelo: "PRÉVIA · ENTREGA JUSTA",
+    previaLinhas: ["Perto paga menos, longe paga o justo", "Calculado sozinho no pedido", "Lucro protegido em toda entrega"],
+  },
+};
+
+function FolhaVenda({ modulo, trancado, onClose, onAtivar, onDesbloquear }: { modulo: Modulo; trancado: boolean; onClose: () => void; onAtivar: () => void; onDesbloquear: () => void }) {
+  const v = VENDA_MODULO[modulo.id];
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  if (!v) return null;
+  // Valor por dia honesto: 10/30=0,33 · 15/30=0,50 · 20/30=0,67.
+  const porDia = (modulo.preco / 30).toFixed(2).replace(".", ",");
+  const cor = trancado ? "#8b5cf6" : "#ff6a00";
+  const corClara = trancado ? "#c4b5fd" : "#fdba74";
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={modulo.nome}>
+      <button aria-label="Fechar" onClick={onClose} className="absolute inset-0 bg-black/70" />
+      <div className="relative w-full sm:max-w-md max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 text-white" style={{ background: trancado ? "linear-gradient(165deg,#2e1065,#111 55%)" : "linear-gradient(165deg,#1a0d00,#111 55%)", paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))" }}>
+        <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-white/25 sm:hidden" />
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-4xl">{modulo.icon}</p>
+          <button onClick={onClose} aria-label="Fechar" className="h-10 w-10 grid place-items-center rounded-full bg-white/10 font-extrabold">✕</button>
+        </div>
+        <p className="text-[11px] font-extrabold uppercase tracking-wide mt-1" style={{ color: corClara }}>{modulo.nome}{trancado ? " · 🔒 No Intermediário" : " · 🔥 Mais compradas"}</p>
+        <h3 className="text-2xl sm:text-[28px] font-extrabold leading-tight mt-1.5">{v.manchete}</h3>
+        <p className="text-sm text-white/85 mt-2 font-semibold">{v.dor}</p>
+
+        {/* Prévia visual de como fica (modelo ilustrativo, rotulado) */}
+        <div className="mt-4 rounded-3xl border-2 overflow-hidden" style={{ borderColor: cor, boxShadow: `0 14px 34px -14px ${cor}` }}>
+          <div className="px-4 py-3" style={{ background: trancado ? "linear-gradient(135deg,#7c3aed,#4c1d95)" : "linear-gradient(135deg,#ff6a00,#ff3d00)" }}>
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-white/85">{v.previaSelo}</p>
+            <p className="font-extrabold text-lg leading-tight mt-0.5">{v.previaTitulo}</p>
+          </div>
+          <div className="bg-white text-[#3f3530] px-4 py-3 space-y-1.5">
+            {v.previaLinhas.map((l) => (
+              <p key={l} className="text-sm font-bold flex gap-2"><span style={{ color: cor }} className="font-extrabold shrink-0">▸</span>{l}</p>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-2">
+          {v.ganhos.map((g) => (
+            <p key={g} className="text-sm flex gap-2 font-semibold"><span className="font-extrabold shrink-0" style={{ color: "#22c55e" }}>✓</span>{g}</p>
+          ))}
+        </div>
+
+        {trancado ? (
+          <>
+            <div className="mt-5 rounded-2xl bg-white/[.06] border border-white/10 p-4 text-center">
+              <p className="text-sm font-bold text-white/90">Sozinha, valeria <strong>R$ {modulo.preco}/mês</strong> — só <strong style={{ color: corClara }}>R$ {porDia} por dia</strong> {v.ancora}.</p>
+              <p className="text-sm font-bold text-white/90 mt-1.5">Mas isso não se aluga separado: vem <strong>incluso no Intermediário</strong>, junto de tudo o resto. 🔓</p>
+            </div>
+            <button onClick={onDesbloquear} className="mm-desbloquear mt-3 block w-full text-center rounded-2xl py-4 font-extrabold text-white">🔓 Desbloquear no Intermediário 👉</button>
+          </>
+        ) : (
+          <>
+            <div className="mt-5 rounded-2xl bg-white/[.06] border border-white/10 p-4 text-center">
+              <p><span className="text-3xl font-extrabold">R$ {modulo.preco}/mês</span></p>
+              <p className="text-sm font-extrabold mt-1" style={{ color: corClara }}>{modulo.preco === 15 ? `Só R$ ${porDia} por dia` : `Menos de R$ ${porDia} por dia`} {v.ancora}.</p>
+              <p className="mt-2.5 inline-block rounded-full px-3.5 py-1.5 text-xs font-extrabold text-white" style={{ background: "#16a34a" }}>✓ Cancela quando quiser · sem multa · sem fidelidade</p>
+            </div>
+            <button onClick={onAtivar} className="mm-ativar mt-3 block w-full text-center rounded-2xl py-4 font-extrabold text-white">Ativar agora 👉</button>
+          </>
+        )}
+        <button onClick={onClose} className="mt-2 w-full py-2 text-sm text-white/70 font-bold">Agora não</button>
+      </div>
+    </div>
+  );
+}
+
 export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: StoreInfo; sumidosNomes: string[]; sinais?: Omit<UpsellSignals, "sumidos"> }) {
   const plano = store.plan ?? "basico";
   const incluso = plano === "intermediario" || plano === "premium";
@@ -976,6 +1143,7 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
   const popupTemaRef = useRef<string | null>(null);
   const [checkout, setCheckout] = useState<ItemCheckout | null>(null);
   const [planos, setPlanos] = useState(false);
+  const [folha, setFolha] = useState<Modulo | null>(null);
   // Módulos ativos da loja (store_modules): module_key -> active_until.
   // Se a tabela ainda não existir neste ambiente, erro silencioso e a
   // tela segue como antes (sem marcar ativo).
@@ -1118,19 +1286,20 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
           const ativoAte = ativos[m.id];
           const trancado = ehBasico && !ALUGAVEIS_BASICO.includes(m.id) && !ativo;
           return (
-            <div key={m.id} onClick={trancado ? () => setPlanos(true) : undefined} role={trancado ? "button" : undefined} className={`mm-card relative rounded-3xl border-2 bg-white p-4 sm:p-5 min-w-0 flex flex-col shadow-sm ${trancado ? "mm-card-trancado cursor-pointer" : ""}`} style={{ borderColor: ativo ? "rgba(34,197,94,.55)" : trancado ? "#7c3aed" : "rgba(255,106,0,.45)", animationDelay: `${i * 70}ms`, background: trancado ? "linear-gradient(160deg,#f5f3ff,#fff 55%)" : undefined }}>
+            <div key={m.id} onClick={ehBasico && !ativo ? () => setFolha(m) : undefined} role={ehBasico && !ativo ? "button" : undefined} className={`mm-card relative rounded-3xl border-2 bg-white p-4 sm:p-5 min-w-0 flex flex-col shadow-sm ${trancado ? "mm-card-trancado cursor-pointer" : ehBasico && !ativo ? "cursor-pointer" : ""}`} style={{ borderColor: ativo ? "rgba(34,197,94,.55)" : trancado ? "#7c3aed" : "rgba(255,106,0,.45)", animationDelay: `${i * 70}ms`, background: trancado ? "linear-gradient(160deg,#f5f3ff,#fff 55%)" : undefined }}>
               {trancado ? (
                 <span className="mm-intermediario absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">🔒 No Intermediário</span>
               ) : ativo ? (
-                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#16a34a" }}>✓ Ativo</span>
+                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white border-0" style={{ background: "#16a34a" }}>✓ Ativo</span>
               ) : ehBasico ? (
                 <span className="mm-novo absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">🔥 Mais compradas</span>
               ) : m.emBreve ? (
-                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white" style={{ background: "#57534e" }}>Em breve</span>
+                <span className="absolute -top-2.5 right-4 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white border-0" style={{ background: "#57534e" }}>Em breve</span>
               ) : null}
               <p className="mm-icone text-3xl w-12 h-12 grid place-items-center rounded-2xl" style={{ background: trancado ? "rgba(124,58,237,.14)" : "rgba(255,106,0,.12)" }}>{m.icon}</p>
               <h3 className="font-extrabold text-[#3f3530] mt-3 leading-snug text-base">{m.nome}</h3>
               <p className="text-sm text-[#7a6a63] mt-1 flex-1">{m.beneficio}</p>
+              {ehBasico && !ativo && <p className="text-xs font-extrabold mt-2" style={{ color: trancado ? "#7c3aed" : "#ff6a00" }}>👉 Toca pra ver o que a loja ganha</p>}
               <div className="flex items-center justify-between gap-2 mt-4 min-w-0">
                 {trancado ? (
                   <>
@@ -1149,8 +1318,8 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
                 ) : (
                   <>
                     <span className="font-extrabold text-lg text-[#3f3530] whitespace-nowrap">+R$ {m.preco}<span className="text-xs text-[#7a6a63]">/mês</span></span>
-                    <button onClick={() => setCheckout(m)}
-                      className="mm-ativar shrink-0 rounded-xl px-5 py-2.5 text-sm font-extrabold text-white">
+                    <button onClick={(e) => { e.stopPropagation(); setCheckout(m); }}
+                      className="mm-ativar shrink-0 rounded-xl px-5 py-2.5 h-auto text-sm font-extrabold text-white">
                       Ativar
                     </button>
                   </>
@@ -1196,6 +1365,7 @@ export default function MaximoMenu({ store, sumidosNomes, sinais }: { store: Sto
           setPopupCard(null);
           if (ehBasico && popupCard.itemId !== "cuidado" && !ALUGAVEIS_BASICO.includes(popupCard.itemId)) setPlanos(true);
           else if (item) setCheckout(item); }} />
+      {folha && <FolhaVenda modulo={folha} trancado={ehBasico && !ALUGAVEIS_BASICO.includes(folha.id)} onClose={() => setFolha(null)} onAtivar={() => { const m = folha; setFolha(null); setCheckout(m); }} onDesbloquear={() => { setFolha(null); setPlanos(true); }} />}
       {planos && <PlanosModal storeName={store.name} onClose={() => setPlanos(false)} onEscolher={(planoEscolhido) => { setPlanos(false); setCheckout(planoEscolhido); }} />}
       {checkout && (
         <Checkout
